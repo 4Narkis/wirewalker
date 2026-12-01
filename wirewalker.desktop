@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Wirewalker
+GenericName=Cable network: scan, set IP, favourites
+Comment=Who is on this cable? Set a fixed IP from favourites, back to DHCP.
+Exec=wirewalker
+Terminal=true
+Icon=network-wired
+Categories=Network;Utility;
+Keywords=ip;scan;lan;ethernet;arp;dhcp;plc;knx;kabel;netzwerk;

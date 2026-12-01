@@ -1,0 +1,287 @@
+#!/usr/bin/env bash
+# Wirewalker – walks the cable and tells you what is on it. For field work: find devices, set a fixed IP, keep favourites.
+# https://github.com/4Narkis/wirewalker · MIT licence
+#
+#   wirewalker              menu (everything below, by number)
+#   wirewalker scan         who is on this network? IP + MAC + maker
+#   wirewalker listen       find devices with an UNKNOWN IP (listens 30 s, no IP needed)
+#   wirewalker set X        set a fixed IP. X = 192.168.10.199/24 or a favourite number/name
+#   wirewalker dhcp         back to automatic
+#   wirewalker fav          list favourites
+#   wirewalker fav add      save the current IP as a favourite
+#   wirewalker --version    show the version
+#
+# Cable managed by NetworkManager → profile "Direct cable" (stays until "wirewalker dhcp").
+# Cable not managed by NetworkManager → temporary IP, gone after unplug/reboot.
+# Never touches Wi-Fi, bridges or their cables. Internet stays where it is (no gateway is set).
+#
+# Favourites: ~/.config/wirewalker/favourites – one per line: IP/prefix, then a name.
+# Scan results: ~/.local/state/wirewalker/ – one file per scan, for the site documentation.
+#
+# HOW THIS IS BUILT: settings at the top, small helpers, one function per job, the command list at the bottom.
+
+set -u
+VERSION="0.1.0"
+
+# ------------------------------------------------------------------ settings
+PROFILE="Direct cable"                                   # NetworkManager profile name
+FAVS="${XDG_CONFIG_HOME:-$HOME/.config}/wirewalker/favourites"
+LOGDIR="${XDG_STATE_HOME:-$HOME/.local/state}/wirewalker"
+OUI="/usr/share/arp-scan/ieee-oui.txt"                   # maker list, comes with arp-scan
+LISTEN_SECONDS=30
+
+# ------------------------------------------------------------------ output
+if [ -t 1 ]; then G=$'\e[32m'; R=$'\e[31m'; B=$'\e[1m'; D=$'\e[2m'; N=$'\e[0m'; else G=''; R=''; B=''; D=''; N=''; fi
+good()    { printf '%s✓%s %s\n' "$G" "$N" "$1"; }
+problem() { printf '%s✗%s %s\n' "$R" "$N" "$1"; }
+tell()    { printf '  %s\n' "$1"; }
+yes()     { local a; read -r -p "→ $1 [y/n] " a; [[ "$a" =~ ^[yYjJ] ]]; }
+
+# ------------------------------------------------------------------ helpers
+
+# cable_ports – physical wired ports that are free to use: no Wi-Fi, not part of a bridge (PC: br0 + its cable stay untouched)
+cable_ports() {
+  local p n
+  for p in /sys/class/net/*; do
+    n=${p##*/}
+    [ -e "$p/device" ] || continue          # virtual (docker, tailscale, wireguard, virbr, br0)
+    [ -e "$p/wireless" ] && continue        # Wi-Fi
+    [ -e "$p/master" ] && continue          # member of a bridge (PC cable in br0)
+    [ "$(cat "$p/type")" = 1 ] || continue  # Ethernet only
+    echo "$n"
+  done
+}
+
+describe_port() {   # "enp0s20f0u2 (USB adapter, cable plugged in)"
+  local n=$1 kind="built-in" cable="no cable"
+  readlink -f "/sys/class/net/$n/device" | grep -q /usb && kind="USB adapter"
+  [ "$(cat "/sys/class/net/$n/carrier" 2>/dev/null)" = 1 ] && cable="cable plugged in"
+  printf '%s (%s, %s)' "$n" "$kind" "$cable"
+}
+
+# pick_port – sets PORT. One port → that one. Several → ask. None → explain.
+pick_port() {
+  local ports=() i a
+  mapfile -t ports < <(cable_ports)
+  if [ ${#ports[@]} -eq 0 ]; then
+    problem "no free cable port found"
+    tell "Plug in the USB network adapter, then try again."
+    exit 1
+  fi
+  if [ ${#ports[@]} -eq 1 ]; then PORT=${ports[0]}; return; fi
+  echo "Which cable port?"
+  for i in "${!ports[@]}"; do printf '  %d  %s\n' $((i + 1)) "$(describe_port "${ports[$i]}")"; done
+  read -r -p "→ number: " a
+  [[ "$a" =~ ^[0-9]+$ ]] && [ "$a" -ge 1 ] && [ "$a" -le ${#ports[@]} ] || { problem "no such number"; exit 1; }
+  PORT=${ports[$((a - 1))]}
+}
+
+current_ip() { ip -4 -o addr show dev "$PORT" 2>/dev/null | awk '{print $4; exit}'; }
+
+# nm_manages PORT – true when NetworkManager is in charge of this port (laptop). PC cable: unmanaged → false.
+nm_manages() {
+  command -v nmcli >/dev/null || return 1
+  local state
+  state=$(nmcli -t -f DEVICE,STATE device 2>/dev/null | awk -F: -v d="$1" '$1==d {print $2}')
+  [ -n "$state" ] && [ "$state" != unmanaged ]
+}
+
+need() {   # need PROGRAM PACKAGE – offer to install a missing program
+  command -v "$1" >/dev/null && return 0
+  problem "$1 is not installed (package $2)"
+  local cmd
+  if   command -v pacman >/dev/null; then cmd="pacman -S --needed $2"
+  elif command -v apt-get >/dev/null; then cmd="apt-get install -y $2"
+  elif command -v dnf >/dev/null;     then cmd="dnf install -y $2"
+  elif command -v zypper >/dev/null;  then cmd="zypper install -y $2"
+  else tell "Install the package $2 with your package manager, then try again."; exit 1; fi
+  # shellcheck disable=SC2086  # cmd is split on purpose
+  yes "Install it now (sudo $cmd)?" && sudo $cmd && return 0
+  exit 1
+}
+
+maker() {   # maker MAC – maker name from the arp-scan list (first 6 hex digits)
+  local key
+  key=$(tr -d ':' <<<"${1^^}" | cut -c1-6)
+  [ -r "$OUI" ] && awk -F'\t' -v k="$key" '$1==k {print $2; found=1; exit} END {if (!found) print "?"}' "$OUI" || echo "?"
+}
+
+valid_ip() {   # valid_ip 192.168.10.199/24
+  [[ "$1" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})/([0-9]{1,2})$ ]] || return 1
+  local i
+  for i in 1 2 3 4; do [ "${BASH_REMATCH[$i]}" -le 255 ] || return 1; done
+  [ "${BASH_REMATCH[5]}" -ge 8 ] && [ "${BASH_REMATCH[5]}" -le 30 ]
+}
+
+# ------------------------------------------------------------------ jobs
+
+do_scan() {
+  need arp-scan arp-scan
+  pick_port
+  local mine
+  mine=$(current_ip)
+  if [ -z "$mine" ]; then
+    problem "$PORT has no IP – I can only scan the network I am in"
+    tell "Set an IP first (wirewalker set …), or use: wirewalker listen"
+    exit 1
+  fi
+  mkdir -p "$LOGDIR"
+  local log
+  log="$LOGDIR/scan-$(date +%F_%H%M)-${mine%/*}.txt"
+  echo "${B}Scanning the network of $mine on $(describe_port "$PORT")…${N} (asks for sudo)"
+  {
+    printf '%-16s %-18s %s\n' "IP" "MAC" "Maker"
+    printf '%-16s %-18s %s\n' "${mine%/*}" "$(cat "/sys/class/net/$PORT/address")" "← this computer"
+    sudo arp-scan --interface="$PORT" --localnet --plain --retry=2 2>/dev/null |
+      awk -F'\t' '!seen[$1]++ {printf "%-16s %-18s %s\n", $1, $2, $3}' | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n
+  } | tee "$log"
+  local count
+  count=$(($(wc -l <"$log") - 2))
+  echo
+  good "$count other device(s) found. Saved: $log"
+  [ "$count" -eq 0 ] && tell "Nothing? Wrong network, cable not plugged in, or the devices are in another subnet → wirewalker listen"
+}
+
+do_listen() {
+  need tcpdump tcpdump
+  pick_port
+  echo "${B}Listening $LISTEN_SECONDS s on $(describe_port "$PORT")…${N} (asks for sudo)"
+  tell "Finds devices that talk on the cable, whatever their IP. Tip: power-cycle the device now, most announce themselves at start."
+  local raw
+  raw=$(sudo timeout "$LISTEN_SECONDS" tcpdump -i "$PORT" -l -n -e arp 2>/dev/null)
+  # line: "<time> SRC-MAC > DST, ethertype ARP …: Request who-has A tell B" or "Reply A is-at MAC"
+  local found
+  found=$(awk '
+    / tell / { for (i = 1; i <= NF; i++) { if ($i == "who-has") want = $(i + 1); if ($i == "tell") { ip = $(i + 1); sub(/,$/, "", ip) } }
+               if (ip == "0.0.0.0") print want, $2, "(checking if free – it wants this IP)"; else print ip, $2 }
+    / is-at / { for (i = 1; i <= NF; i++) if ($i == "Reply") { print $(i + 1), $2 } }' <<<"$raw" | sort -u)
+  if [ -z "$found" ]; then
+    problem "nobody talked in $LISTEN_SECONDS s"
+    tell "Cable plugged in? Device powered? Try again and power-cycle the device while listening."
+    return
+  fi
+  printf '\n%-16s %-18s %s\n' "IP" "MAC" "Maker"
+  local ip mac note
+  while read -r ip mac note; do
+    printf '%-16s %-18s %s %s\n' "$ip" "$mac" "$(maker "$mac")" "$note"
+  done <<<"$found"
+  echo
+  tell "To reach a device: set an IP in its subnet, e.g. device 192.168.0.10 → wirewalker set 192.168.0.199/24"
+}
+
+set_ip() {   # set_ip 192.168.10.199/24
+  local want=$1
+  [[ "$want" == */* ]] || { want="$want/24"; tell "No /prefix given → using /24 (= 255.255.255.0)"; }
+  valid_ip "$want" || { problem "not a valid address: $want (example: 192.168.10.199/24)"; exit 1; }
+  pick_port
+  if nm_manages "$PORT"; then
+    if nmcli -t -f NAME connection show | grep -qx "$PROFILE"; then
+      nmcli connection modify "$PROFILE" connection.interface-name "$PORT" ipv4.method manual ipv4.addresses "$want" \
+        ipv4.gateway "" ipv4.never-default yes ipv4.dad-timeout 1000 ipv6.method disabled >/dev/null
+    else
+      nmcli connection add type ethernet con-name "$PROFILE" ifname "$PORT" ipv4.method manual ipv4.addresses "$want" \
+        ipv4.never-default yes ipv4.dad-timeout 1000 ipv6.method disabled connection.autoconnect no >/dev/null
+    fi
+    if nmcli connection up "$PROFILE" ifname "$PORT" >/dev/null 2>&1; then
+      good "$PORT now has $want (internet stays on Wi-Fi). Back: wirewalker dhcp"
+    else
+      problem "could not set $want"
+      tell "Most likely another device on the cable already uses ${want%/*} → pick another IP. Check: wirewalker scan"
+    fi
+  else
+    tell "This cable port is not managed by NetworkManager (PC) → temporary IP, gone after unplug or reboot. Asks for sudo."
+    sudo ip -4 addr flush dev "$PORT" && sudo ip link set "$PORT" up && sudo ip addr add "$want" dev "$PORT" &&
+      good "$PORT now has $want. Back: wirewalker dhcp"
+  fi
+}
+
+set_dhcp() {
+  pick_port
+  if nm_manages "$PORT"; then
+    nmcli connection down "$PROFILE" >/dev/null 2>&1
+    nmcli device connect "$PORT" >/dev/null 2>&1
+    good "$PORT is back on automatic (DHCP)"
+  else
+    sudo ip -4 addr flush dev "$PORT" && good "temporary IP removed from $PORT"
+  fi
+}
+
+# ------------------------------------------------------------------ favourites
+
+fav_list() {   # numbered list; returns 1 when empty
+  [ -s "$FAVS" ] || { tell "No favourites yet. Add one: wirewalker fav add"; return 1; }
+  grep -v '^\s*\(#\|$\)' "$FAVS" | awk '{ip = $1; $1 = ""; printf "  %2d  %-18s %s\n", NR, ip, substr($0, 2)}'
+}
+
+fav_get() {   # fav_get 3 | fav_get "MPI" → prints the IP/prefix
+  [ -s "$FAVS" ] || return 1
+  grep -v '^\s*\(#\|$\)' "$FAVS" | awk -v k="$1" '
+    (k ~ /^[0-9]+$/ && NR == k) || (k !~ /^[0-9]+$/ && tolower($0) ~ tolower(k)) {print $1; exit}'
+}
+
+fav_add() {
+  local ipp name
+  read -r -p "→ IP/prefix (Enter = the cable's current IP): " ipp
+  if [ -z "$ipp" ]; then pick_port; ipp=$(current_ip); fi
+  valid_ip "$ipp" || { problem "not a valid address: '$ipp' (example: 192.168.10.199/24)"; exit 1; }
+  read -r -p "→ name (e.g. MPI Astro ASi EG): " name
+  [ -n "$name" ] || { problem "a name is needed"; exit 1; }
+  mkdir -p "${FAVS%/*}"
+  [ -e "$FAVS" ] || printf '# wirewalker favourites: IP/prefix, then a name. Edit freely.\n' >"$FAVS"
+  printf '%s  %s\n' "$ipp" "$name" >>"$FAVS"
+  good "saved: $ipp  $name"
+}
+
+pick_fav_and_set() {
+  fav_list || return
+  local a ipp
+  read -r -p "→ number: " a
+  ipp=$(fav_get "$a") && [ -n "$ipp" ] || { problem "no such favourite"; return; }
+  set_ip "$ipp"
+}
+
+# ------------------------------------------------------------------ menu
+
+menu() {
+  pick_port
+  local a
+  while true; do
+    printf '\n%swirewalker%s – %s · now: %s\n' "$B" "$N" "$(describe_port "$PORT")" "$(current_ip || true)"
+    [ -z "$(current_ip)" ] && printf '%s(no IP on the cable)%s\n' "$D" "$N"
+    cat <<'EOF'
+  1  Scan: who is on this network? (IP + maker)
+  2  Listen: find devices with an UNKNOWN IP (30 s)
+  3  Set IP from favourites
+  4  Set IP by hand
+  5  Back to automatic (DHCP)
+  6  Save an IP as favourite
+  q  Quit
+EOF
+    read -r -p "→ " a
+    case "$a" in
+      1) (do_scan) ;;
+      2) (do_listen) ;;
+      3) (pick_fav_and_set) ;;
+      4) read -r -p "→ IP/prefix (e.g. 192.168.10.199/24): " a; (set_ip "$a") ;;
+      5) (set_dhcp) ;;
+      6) (fav_add) ;;
+      q | Q | "") return ;;
+      *) problem "1–6 or q" ;;
+    esac
+  done
+}
+
+# ------------------------------------------------------------------ commands
+case "${1:-}" in
+  "")              menu ;;
+  scan)            do_scan ;;
+  listen)          do_listen ;;
+  set)             [ -n "${2:-}" ] || { problem "wirewalker set 192.168.10.199/24  or  wirewalker set <favourite number/name>"; exit 1; }
+                   if valid_ip "$2" || [[ "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then set_ip "$2"
+                   else ipp=$(fav_get "$2") && [ -n "$ipp" ] && set_ip "$ipp" || { problem "no favourite matches '$2'"; exit 1; }; fi ;;
+  dhcp | off)      set_dhcp ;;
+  fav)             case "${2:-}" in add) fav_add ;; *) fav_list ;; esac ;;
+  -v | --version)  echo "wirewalker $VERSION" ;;
+  -h | --help | help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *)               problem "unknown: $1"; sed -n '5,12p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac
