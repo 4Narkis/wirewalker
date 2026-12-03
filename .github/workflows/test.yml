@@ -28,15 +28,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Arch,                image: "archlinux:latest",       expect_fail: false }
-          - { name: Debian,              image: "debian:stable",          expect_fail: false }
-          - { name: Ubuntu,              image: "ubuntu:latest",          expect_fail: false }
-          - { name: Fedora,              image: "fedora:latest",          expect_fail: false }
-          - { name: openSUSE Tumbleweed, image: "opensuse/tumbleweed",    expect_fail: false }
-          # Leap 16 has no nmap package (found by this test, 03.12.2026) → known to fail. Kept so we see when that changes.
-          - { name: openSUSE Leap 16,    image: "opensuse/leap:16.0",     expect_fail: true }
+          - { name: Arch,                image: "archlinux:latest" }
+          - { name: Debian,              image: "debian:stable" }
+          - { name: Ubuntu,              image: "ubuntu:latest" }
+          - { name: Fedora,              image: "fedora:latest" }
+          - { name: openSUSE Tumbleweed, image: "opensuse/tumbleweed" }
+          # Leap 16 has no nmap package (found by this test, 03.12.2026) → yellow warning, not a failure.
+          # Still fails if ANY other tool is missing there, or if nmap shows up (then update this line).
+          - { name: openSUSE Leap 16,    image: "opensuse/leap:16.0", known_missing: "nmap" }
     name: ${{ matrix.name }}
-    continue-on-error: ${{ matrix.expect_fail }}
     container:
       image: ${{ matrix.image }}
       options: --cap-add=NET_ADMIN
@@ -46,8 +46,17 @@ jobs:
         run: |
           if command -v pacman >/dev/null; then pacman -Syu --noconfirm; fi
       - name: wirewalker setup (installs all tools in one go)
-        run: bash ./wirewalker setup --yes
+        run: bash ./wirewalker setup --yes || [ -n "${{ matrix.known_missing }}" ]
       - name: every tool there?
-        run: bash ./wirewalker tools --check
+        shell: bash
+        run: |
+          bash ./wirewalker tools || true
+          missing=$(bash -c 'source ./wirewalker; missing_tools' | paste -sd' ')
+          if [ "$missing" = "${{ matrix.known_missing }}" ]; then
+            [ -z "$missing" ] || echo "::warning::${{ matrix.name }}: no package for: $missing (known gap)"
+            exit 0
+          fi
+          echo "::error::missing: ${missing:-nothing} – expected missing: ${{ matrix.known_missing }}"
+          exit 1
       - name: tests
         run: bash tests/run.sh
