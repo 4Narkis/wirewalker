@@ -1,0 +1,12 @@
+20:12:52.307008 00:1b:1b:aa:bb:cc > 01:80:c2:00:00:0e, ethertype LLDP (0x88cc), length 99: LLDP, length 85
+	Chassis ID TLV (1), length 7
+	  Subtype MAC address (4): 00:1b:1b:aa:bb:cc
+	Port ID TLV (2), length 6
+	  Subtype Interface Name (5): X1 P2
+	Time to Live TLV (3), length 2: TTL 120s
+	Port Description TLV (4), length 33: Siemens, SIMATIC NET, Ext. port 2
+	System Name TLV (5), length 11: scalance-ug
+	Management Address TLV (8), length 12
+	  Management Address length 5, AFI IPv4 (1): 192.168.0.2
+	  Interface Index Interface Numbering (2): 1
+	End TLV (0), length 0

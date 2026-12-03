@@ -1,0 +1,53 @@
+# Automatic test on every pull request: does wirewalker install all its tools and work on each big Linux family?
+# A red ✗ on the pull request = something broke → don't merge.
+name: test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  # Code check + all tests on Ubuntu (with root, so the undo test can use a fake network port)
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck wirewalker install.sh tests/run.sh
+      - name: install all tools with wirewalker itself
+        run: sudo ./wirewalker setup --yes
+      - name: tests
+        run: sudo bash tests/run.sh
+
+  # One clean container per distro: wirewalker installs its tools, then every tool must be found, then the tests run.
+  distros:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Arch,                image: "archlinux:latest",       expect_fail: false }
+          - { name: Debian,              image: "debian:stable",          expect_fail: false }
+          - { name: Ubuntu,              image: "ubuntu:latest",          expect_fail: false }
+          - { name: Fedora,              image: "fedora:latest",          expect_fail: false }
+          - { name: openSUSE Tumbleweed, image: "opensuse/tumbleweed",    expect_fail: false }
+          # Leap 16 has no official arp-scan package → known to fail. Kept so we see when that changes.
+          - { name: openSUSE Leap 16,    image: "opensuse/leap:16.0",     expect_fail: true }
+    name: ${{ matrix.name }}
+    continue-on-error: ${{ matrix.expect_fail }}
+    container:
+      image: ${{ matrix.image }}
+      options: --cap-add=NET_ADMIN
+    steps:
+      - uses: actions/checkout@v4
+      - name: prepare the container (only what a fresh container lacks and a real install has)
+        run: |
+          if command -v pacman >/dev/null; then pacman -Syu --noconfirm; fi
+      - name: wirewalker setup (installs all tools in one go)
+        run: bash ./wirewalker setup --yes
+      - name: every tool there?
+        run: bash ./wirewalker tools --check
+      - name: tests
+        run: bash tests/run.sh
