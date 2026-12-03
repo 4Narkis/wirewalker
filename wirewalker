@@ -42,7 +42,8 @@ CHECK_PORTS="21|FTP 22|SSH 23|Telnet 80|web_page 102|Siemens_S7 443|web_page_(ht
 
 # ------------------------------------------------------------------ the tools wirewalker uses
 # program|what for|Arch|Debian/Ubuntu|Fedora|openSUSE  (package names differ per distro)
-TOOLS="ip|network settings (always needed)|iproute2|iproute2|iproute|iproute2
+TOOLS="awk|reading tool output (always needed)|gawk|gawk|gawk|gawk
+ip|network settings (always needed)|iproute2|iproute2|iproute|iproute2
 ping|device check: is it alive?|iputils|iputils-ping|iputils|iputils
 arp-scan|scan: who is on this network|arp-scan|arp-scan|arp-scan|arp-scan
 tcpdump|listen + cable check (which switch port)|tcpdump|tcpdump|tcpdump|tcpdump
@@ -82,10 +83,15 @@ pkg_family() {
 }
 
 # pkg_name PROGRAM [FAMILY] – package that brings PROGRAM on this distro
+# (pure Bash, no awk: it must work before awk itself is installed)
 pkg_name() {
-  local fam=${2:-$(pkg_family)} col
-  case "$fam" in arch) col=3 ;; debian) col=4 ;; fedora | ostree) col=5 ;; suse) col=6 ;; *) col=4 ;; esac
-  awk -F'|' -v p="$1" -v c="$col" '$1 == p {print $c}' <<<"$TOOLS"
+  local fam=${2:-$(pkg_family)} p what arch deb fed suse
+  while IFS='|' read -r p what arch deb fed suse; do
+    [ "$p" = "$1" ] || continue
+    case "$fam" in arch) echo "$arch" ;; fedora | ostree) echo "$fed" ;; suse) echo "$suse" ;; *) echo "$deb" ;; esac
+    return 0
+  done <<<"$TOOLS"
+  return 1
 }
 
 missing_tools() {   # one program per line
@@ -116,9 +122,10 @@ do_setup() {
   mapfile -t miss < <(missing_tools)
   if [ ${#miss[@]} -eq 0 ]; then good "all tools are installed"; return 0; fi
   for p in "${miss[@]}"; do
-    pk=$(pkg_name "$p" "$fam")
+    pk=$(pkg_name "$p" "$fam") || continue
     [[ " ${pkgs[*]} " == *" $pk "* ]] || pkgs+=("$pk")
   done
+  [ ${#pkgs[@]} -gt 0 ] || { problem "no package names known for: ${miss[*]}"; return 1; }
   echo "Missing: ${miss[*]}"
   case "$fam" in
     ostree)

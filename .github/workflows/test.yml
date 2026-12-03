@@ -33,7 +33,7 @@ jobs:
           - { name: Ubuntu,              image: "ubuntu:latest",          expect_fail: false }
           - { name: Fedora,              image: "fedora:latest",          expect_fail: false }
           - { name: openSUSE Tumbleweed, image: "opensuse/tumbleweed",    expect_fail: false }
-          # Leap 16 has no official arp-scan package → known to fail. Kept so we see when that changes.
+          # Leap 16 has no nmap package (found by this test, 03.12.2026) → known to fail. Kept so we see when that changes.
           - { name: openSUSE Leap 16,    image: "opensuse/leap:16.0",     expect_fail: true }
     name: ${{ matrix.name }}
     continue-on-error: ${{ matrix.expect_fail }}

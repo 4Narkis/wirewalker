@@ -56,7 +56,7 @@ Every pull request is tested automatically in clean containers: **Arch, Debian, 
 
 | System | Note |
 |---|---|
-| openSUSE Leap 16 | No official `arp-scan` package → scan doesn't work, everything else does. |
+| openSUSE Leap 16 | No `nmap` package → the port part of the device check doesn't work, everything else does. |
 | Bazzite / Fedora Atomic (immutable) | No normal installs. wirewalker shows the `rpm-ostree install …` line (needs a reboot) instead of breaking anything. |
 | Others (Alpine, Void, NixOS, Gentoo …) | `wirewalker tools` lists what to install by hand. |
 

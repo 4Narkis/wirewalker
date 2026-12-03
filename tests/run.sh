@@ -40,7 +40,9 @@ same "avahi on Fedora" "$(pkg_name avahi-resolve fedora)" "avahi-tools"
 same "avahi on Bazzite (ostree)" "$(pkg_name avahi-resolve ostree)" "avahi-tools"
 same "ip on Fedora" "$(pkg_name ip fedora)" "iproute"
 same "ping on Debian" "$(pkg_name ping debian)" "iputils-ping"
-same "7 tools in the list" "$(wc -l <<<"$TOOLS")" "7"
+same "8 tools in the list" "$(wc -l <<<"$TOOLS")" "8"
+same "awk on openSUSE" "$(pkg_name awk suse)" "gawk"
+pkg_name no-such-tool arch >/dev/null && bad "unknown tool" "had a package" || ok "unknown tool → no package"
 
 echo "Finding programs in sbin"
 if [ -x /usr/sbin/arp-scan ] && ! [ -x /usr/bin/arp-scan ]; then
@@ -76,7 +78,7 @@ same "nmap output" "$(parse_nmap_ports <<<'Host: 10.0.0.5 ()	Ports: 22/closed/tc
 if nmapbin=$(find_tool nmap) && command -v python3 >/dev/null; then
   python3 -m http.server 8080 --bind 127.0.0.1 >/dev/null 2>&1 & srv=$!
   sleep 1
-  same "real nmap finds the test web server on 8080" "$("$nmapbin" -Pn -sT -p 22,8080 -oG - 127.0.0.1 2>/dev/null | parse_nmap_ports)" $'8080\topen'
+  same "real nmap finds the test web server on 8080" "$("$nmapbin" -Pn -sT -p 1,8080 -oG - 127.0.0.1 2>/dev/null | parse_nmap_ports)" $'8080\topen'
   out=$(do_check 127.0.0.1 2>&1)
   has "device check says alive" "$out" "alive"
   has "device check shows the web page" "$out" "http://127.0.0.1:8080"
