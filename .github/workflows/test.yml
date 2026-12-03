@@ -1,0 +1,62 @@
+# Automatic test on every pull request: does wirewalker install all its tools and work on each big Linux family?
+# A red ✗ on the pull request = something broke → don't merge.
+name: test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  # Code check + all tests on Ubuntu (with root, so the undo test can use a fake network port)
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck wirewalker install.sh tests/run.sh
+      - name: install all tools with wirewalker itself
+        run: sudo ./wirewalker setup --yes
+      - name: tests
+        run: sudo bash tests/run.sh
+
+  # One clean container per distro: wirewalker installs its tools, then every tool must be found, then the tests run.
+  distros:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Arch,                image: "archlinux:latest" }
+          - { name: Debian,              image: "debian:stable" }
+          - { name: Ubuntu,              image: "ubuntu:latest" }
+          - { name: Fedora,              image: "fedora:latest" }
+          - { name: openSUSE Tumbleweed, image: "opensuse/tumbleweed" }
+          # Leap 16 has no nmap package (found by this test, 03.12.2026) → yellow warning, not a failure.
+          # Still fails if ANY other tool is missing there, or if nmap shows up (then update this line).
+          - { name: openSUSE Leap 16,    image: "opensuse/leap:16.0", known_missing: "nmap" }
+    name: ${{ matrix.name }}
+    container:
+      image: ${{ matrix.image }}
+      options: --cap-add=NET_ADMIN
+    steps:
+      - uses: actions/checkout@v4
+      - name: prepare the container (only what a fresh container lacks and a real install has)
+        run: |
+          if command -v pacman >/dev/null; then pacman -Syu --noconfirm; fi
+      - name: wirewalker setup (installs all tools in one go)
+        run: bash ./wirewalker setup --yes || [ -n "${{ matrix.known_missing }}" ]
+      - name: every tool there?
+        shell: bash
+        run: |
+          bash ./wirewalker tools || true
+          missing=$(bash -c 'source ./wirewalker; missing_tools' | paste -sd' ')
+          if [ "$missing" = "${{ matrix.known_missing }}" ]; then
+            [ -z "$missing" ] || echo "::warning::${{ matrix.name }}: no package for: $missing (known gap)"
+            exit 0
+          fi
+          echo "::error::missing: ${missing:-nothing} – expected missing: ${{ matrix.known_missing }}"
+          exit 1
+      - name: tests
+        run: bash tests/run.sh

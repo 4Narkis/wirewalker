@@ -9,7 +9,7 @@ APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 
 if [ "${1:-}" = --uninstall ]; then
   rm -f "$BIN/wirewalker" "$APPS/wirewalker.desktop"
-  echo "wirewalker removed. Favourites (~/.config/wirewalker) and scans (~/.local/state/wirewalker) were kept."
+  echo "wirewalker removed. Favourites (~/.config/wirewalker), scans and undo history (~/.local/state/wirewalker) were kept."
   exit 0
 fi
 
@@ -26,4 +26,4 @@ fi
 echo "✓ wirewalker installed: $BIN/wirewalker"
 case ":$PATH:" in *":$BIN:"*) ;; *) echo "! $BIN is not in your PATH – add it, or run $BIN/wirewalker" ;; esac
 echo "Start: type 'wirewalker' in a terminal, or search 'Wirewalker' in your app launcher."
-echo "On first use it offers to install arp-scan and tcpdump."
+echo "On first start it offers to install all the tools it needs in one go (list: wirewalker tools)."
