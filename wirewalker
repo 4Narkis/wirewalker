@@ -21,7 +21,7 @@
 # HOW THIS IS BUILT: settings at the top, small helpers, one function per job, the command list at the bottom.
 
 set -u
-VERSION="0.1.0"
+VERSION="0.1.2"
 
 # ------------------------------------------------------------------ settings
 PROFILE="Direct cable"                                   # NetworkManager profile name
@@ -52,28 +52,57 @@ cable_ports() {
   done
 }
 
+# look_ports – every real network the computer is on, for scan/listen (read-only):
+# cable ports, Wi-Fi and bridges (e.g. br0). Not loopback, containers, VMs or VPNs.
+look_ports() {
+  local p n
+  for p in /sys/class/net/*; do
+    n=${p##*/}
+    case "$n" in lo | docker* | veth* | virbr* | br-* | vnet* | tailscale* | wg* | tun* | tap* | zt*) continue ;; esac
+    [ -e "$p/master" ] && continue          # cable inside a bridge → use the bridge itself
+    [ -e "$p/device" ] || [ -e "$p/bridge" ] || continue
+    echo "$n"
+  done
+}
+
 describe_port() {   # "enp0s20f0u2 (USB adapter, cable plugged in)"
   local n=$1 kind="built-in" cable="no cable"
   readlink -f "/sys/class/net/$n/device" | grep -q /usb && kind="USB adapter"
+  [ -e "/sys/class/net/$n/wireless" ] && kind="Wi-Fi"
+  [ -e "/sys/class/net/$n/bridge" ] && kind="bridge"
   [ "$(cat "/sys/class/net/$n/carrier" 2>/dev/null)" = 1 ] && cable="cable plugged in"
   printf '%s (%s, %s)' "$n" "$kind" "$cable"
 }
 
-# pick_port – sets PORT. One port → that one. Several → ask. None → explain.
+# pick_port [look] – sets PORT. One port → that one. Several → ask. None → explain.
+#   pick_port        ports whose IP may be changed (free cable ports only)
+#   pick_port look   any real network, for scan/listen (they change nothing)
 pick_port() {
   local ports=() i a
-  mapfile -t ports < <(cable_ports)
+  if [ "${1:-}" = look ]; then mapfile -t ports < <(look_ports); else mapfile -t ports < <(cable_ports); fi
   if [ ${#ports[@]} -eq 0 ]; then
-    problem "no free cable port found"
-    tell "Plug in the USB network adapter, then try again."
+    if [ "${1:-}" = look ]; then
+      problem "no network found"
+    else
+      problem "no free cable port to change"
+      tell "Your network cable belongs to a bridge or there is none, and wirewalker never changes those."
+      tell "Scan and listen still work. For a fixed IP: plug in a USB network adapter."
+    fi
     exit 1
   fi
+  PORTS=("${ports[@]}")
   if [ ${#ports[@]} -eq 1 ]; then PORT=${ports[0]}; return; fi
-  echo "Which cable port?"
+  echo "Which network?"
   for i in "${!ports[@]}"; do printf '  %d  %s\n' $((i + 1)) "$(describe_port "${ports[$i]}")"; done
-  read -r -p "→ number: " a
+  if [ "${1:-}" = look ]; then
+    read -r -p "→ number (Enter = all): " a
+    [ -z "$a" ] && { PORT=ALL; return; }        # PORTS keeps every network
+  else
+    read -r -p "→ number: " a
+  fi
   [[ "$a" =~ ^[0-9]+$ ]] && [ "$a" -ge 1 ] && [ "$a" -le ${#ports[@]} ] || { problem "no such number"; exit 1; }
   PORT=${ports[$((a - 1))]}
+  PORTS=("$PORT")
 }
 
 current_ip() { ip -4 -o addr show dev "$PORT" 2>/dev/null | awk '{print $4; exit}'; }
@@ -117,26 +146,28 @@ valid_ip() {   # valid_ip 192.168.10.199/24
 
 do_scan() {
   need arp-scan arp-scan
-  pick_port
-  local mine
-  mine=$(current_ip)
-  if [ -z "$mine" ]; then
-    problem "$PORT has no IP – I can only scan the network I am in"
-    tell "Set an IP first (wirewalker set …), or use: wirewalker listen"
-    exit 1
-  fi
+  pick_port look
   mkdir -p "$LOGDIR"
-  local log
-  log="$LOGDIR/scan-$(date +%F_%H%M)-${mine%/*}.txt"
-  echo "${B}Scanning the network of $mine on $(describe_port "$PORT")…${N} (asks for sudo)"
-  {
-    printf '%-16s %-18s %s\n' "IP" "MAC" "Maker"
-    printf '%-16s %-18s %s\n' "${mine%/*}" "$(cat "/sys/class/net/$PORT/address")" "← this computer"
-    sudo arp-scan --interface="$PORT" --localnet --plain --retry=2 2>/dev/null |
-      awk -F'\t' '!seen[$1]++ {printf "%-16s %-18s %s\n", $1, $2, $3}' | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n
-  } | tee "$log"
-  local count
-  count=$(($(wc -l <"$log") - 2))
+  local log mine count=0 n found
+  log="$LOGDIR/scan-$(date +%F_%H%M).txt"
+  sudo -v || exit 1                                    # ask for the password once, before scanning
+  for n in "${PORTS[@]}"; do
+    PORT=$n
+    mine=$(current_ip)
+    if [ -z "$mine" ]; then
+      tell "$(describe_port "$n"): no IP – skipped (for unknown IPs use: wirewalker listen)"
+      continue
+    fi
+    found=$(sudo arp-scan --interface="$n" --localnet --plain --retry=2 2>/dev/null |
+      awk -F'\t' '!seen[$1]++ {printf "%-16s %-18s %s\n", $1, $2, $3}' | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n)
+    [ -n "$found" ] && count=$((count + $(wc -l <<<"$found")))
+    {
+      printf '\nNetwork %s on %s\n' "$mine" "$(describe_port "$n")"
+      printf '%-16s %-18s %s\n' "IP" "MAC" "Maker"
+      printf '%-16s %-18s %s\n' "${mine%/*}" "$(cat "/sys/class/net/$n/address")" "← this computer"
+      [ -n "$found" ] && printf '%s\n' "$found"
+    } | tee -a "$log"
+  done
   echo
   good "$count other device(s) found. Saved: $log"
   [ "$count" -eq 0 ] && tell "Nothing? Wrong network, cable not plugged in, or the devices are in another subnet → wirewalker listen"
@@ -144,26 +175,36 @@ do_scan() {
 
 do_listen() {
   need tcpdump tcpdump
-  pick_port
-  echo "${B}Listening $LISTEN_SECONDS s on $(describe_port "$PORT")…${N} (asks for sudo)"
+  pick_port look
+  local names n tmp
+  names=$(printf '%s ' "${PORTS[@]}")
+  echo "${B}Listening $LISTEN_SECONDS s on: $names${N}(asks for sudo)"
   tell "Finds devices that talk on the cable, whatever their IP. Tip: power-cycle the device now, most announce themselves at start."
-  local raw
-  raw=$(sudo timeout "$LISTEN_SECONDS" tcpdump -i "$PORT" -l -n -e arp 2>/dev/null)
+  sudo -v || exit 1
+  tmp=$(mktemp -d)
+  for n in "${PORTS[@]}"; do                           # all networks at the same time
+    # shellcheck disable=SC2024  # the output file belongs to the user on purpose
+    sudo timeout "$LISTEN_SECONDS" tcpdump -i "$n" -l -n -e arp >"$tmp/$n" 2>/dev/null &
+  done
+  wait
   # line: "<time> SRC-MAC > DST, ethertype ARP …: Request who-has A tell B" or "Reply A is-at MAC"
   local found
-  found=$(awk '
-    / tell / { for (i = 1; i <= NF; i++) { if ($i == "who-has") want = $(i + 1); if ($i == "tell") { ip = $(i + 1); sub(/,$/, "", ip) } }
-               if (ip == "0.0.0.0") print want, $2, "(checking if free – it wants this IP)"; else print ip, $2 }
-    / is-at / { for (i = 1; i <= NF; i++) if ($i == "Reply") { print $(i + 1), $2 } }' <<<"$raw" | sort -u)
+  found=$(for n in "${PORTS[@]}"; do
+    awk -v net="$n" '
+      / tell / { for (i = 1; i <= NF; i++) { if ($i == "who-has") want = $(i + 1); if ($i == "tell") { ip = $(i + 1); sub(/,$/, "", ip) } }
+                 if (ip == "0.0.0.0") print want, $2, net, "(checking if free – it wants this IP)"; else print ip, $2, net }
+      / is-at / { for (i = 1; i <= NF; i++) if ($i == "Reply") { print $(i + 1), $2, net } }' "$tmp/$n"
+  done | sort -u)
+  rm -rf "$tmp"
   if [ -z "$found" ]; then
     problem "nobody talked in $LISTEN_SECONDS s"
     tell "Cable plugged in? Device powered? Try again and power-cycle the device while listening."
     return
   fi
-  printf '\n%-16s %-18s %s\n' "IP" "MAC" "Maker"
-  local ip mac note
-  while read -r ip mac note; do
-    printf '%-16s %-18s %s %s\n' "$ip" "$mac" "$(maker "$mac")" "$note"
+  printf '\n%-16s %-18s %-12s %s\n' "IP" "MAC" "Network" "Maker"
+  local ip mac net note
+  while read -r ip mac net note; do
+    printf '%-16s %-18s %-12s %s %s\n' "$ip" "$mac" "$net" "$(maker "$mac")" "$note"
   done <<<"$found"
   echo
   tell "To reach a device: set an IP in its subnet, e.g. device 192.168.0.10 → wirewalker set 192.168.0.199/24"
@@ -222,7 +263,7 @@ fav_get() {   # fav_get 3 | fav_get "MPI" → prints the IP/prefix
 fav_add() {
   local ipp name
   read -r -p "→ IP/prefix (Enter = the cable's current IP): " ipp
-  if [ -z "$ipp" ]; then pick_port; ipp=$(current_ip); fi
+  if [ -z "$ipp" ]; then pick_port look; ipp=$(current_ip); fi
   valid_ip "$ipp" || { problem "not a valid address: '$ipp' (example: 192.168.10.199/24)"; exit 1; }
   read -r -p "→ name (e.g. MPI Astro ASi EG): " name
   [ -n "$name" ] || { problem "a name is needed"; exit 1; }
@@ -243,11 +284,13 @@ pick_fav_and_set() {
 # ------------------------------------------------------------------ menu
 
 menu() {
-  pick_port
-  local a
+  local a n
   while true; do
-    printf '\n%swirewalker%s – %s · now: %s\n' "$B" "$N" "$(describe_port "$PORT")" "$(current_ip || true)"
-    [ -z "$(current_ip)" ] && printf '%s(no IP on the cable)%s\n' "$D" "$N"
+    printf '\n%swirewalker %s%s\n' "$B" "$VERSION" "$N"
+    for n in $(look_ports); do
+      PORT=$n
+      printf '  %s· %s · now: %s%s\n' "$D" "$(describe_port "$n")" "$(current_ip || true)" "$N"
+    done
     cat <<'EOF'
   1  Scan: who is on this network? (IP + maker)
   2  Listen: find devices with an UNKNOWN IP (30 s)
