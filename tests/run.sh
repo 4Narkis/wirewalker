@@ -101,7 +101,8 @@ if [ "$(id -u)" = 0 ] && { ip link add wwtest0 type dummy 2>/dev/null || ip link
   (do_undo) >/dev/null
   same "undo 2 → back to the start 10.9.9.9" "$(addrs)" "10.9.9.9/24 "
   same "nothing left to undo" "$(do_undo)" "$(good "nothing to undo")"
-  same "undo files kept as .done" "$(find "$UNDODIR" -name '*.done' | wc -l)" "2"
+  done_files=("$UNDODIR"/*.done)
+  same "undo files kept as .done" "${#done_files[@]}" "2"
   ip link del wwtest0
   unset WIREWALKER_PORTS ASSUME_YES
 else
