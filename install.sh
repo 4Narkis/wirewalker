@@ -27,5 +27,13 @@ fi
 
 echo "✓ wirewalker installed: $BIN/wirewalker (+ window: wirewalker gui)"
 case ":$PATH:" in *":$BIN:"*) ;; *) echo "! $BIN is not in your PATH – add it, or run $BIN/wirewalker" ;; esac
+
+# Everything it needs in one go: network tools + the window (Python, GTK4, libadwaita). Asks once, needs sudo.
+if [ -t 0 ]; then
+  echo
+  "$BIN/wirewalker" setup --gui || echo "! Not everything got installed. See what is missing: wirewalker tools"
+else
+  echo "Next: wirewalker setup --gui   (installs the network tools and the window's packages)"
+fi
+echo
 echo "Start: search 'Wirewalker' in your app launcher (window), or type 'wirewalker' in a terminal (menu)."
-echo "On first start it offers to install all the tools it needs in one go (list: wirewalker tools)."

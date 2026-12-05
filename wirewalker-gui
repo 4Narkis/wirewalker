@@ -133,6 +133,48 @@ class Engine:
 
         proc.communicate_utf8_async(None, None, finished)
 
+    def stream(self, args, on_row, done):
+        """Like run(), but calls on_row(fields) for every data line the moment it arrives.
+        Returns the process (proc.send_signal(15) stops it early)."""
+        launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE)
+        for k, v in self.env.items():
+            launcher.setenv(k, v, True)
+        try:
+            proc = launcher.spawnv([ENGINE, "--plain", *args])
+        except GLib.Error as e:
+            done(False, [f"✗ could not start {ENGINE}: {e.message}"])
+            return None
+        err = Gio.MemoryOutputStream.new_resizable()
+        state = {"left": 3}          # stdout finished, stderr copied, process ended
+
+        def step():
+            state["left"] -= 1
+            if state["left"] == 0:
+                text = bytes(err.steal_as_bytes().get_data() or b"").decode(errors="replace")
+                done(proc.get_if_exited() and proc.get_exit_status() == 0,
+                     [m.strip() for m in text.splitlines() if m.strip()])
+
+        out = Gio.DataInputStream.new(proc.get_stdout_pipe())
+
+        def got_line(stream, res):
+            try:
+                line, _ = stream.read_line_finish_utf8(res)
+            except GLib.Error:
+                line = None
+            if line is None:
+                step()
+                return
+            if line:
+                on_row(line.split("\t"))
+            stream.read_line_async(GLib.PRIORITY_DEFAULT, None, got_line)
+
+        out.read_line_async(GLib.PRIORITY_DEFAULT, None, got_line)
+        err.splice_async(proc.get_stderr_pipe(),
+                         Gio.OutputStreamSpliceFlags.CLOSE_SOURCE | Gio.OutputStreamSpliceFlags.CLOSE_TARGET,
+                         GLib.PRIORITY_DEFAULT, None, lambda o, r: (o.splice_finish(r), step()))
+        proc.wait_async(None, lambda p, r: (p.wait_finish(r), step()))
+        return proc
+
 
 class Window(Adw.ApplicationWindow):
     def __init__(self, app):
@@ -140,6 +182,8 @@ class Window(Adw.ApplicationWindow):
         self.ports = []            # rows from `wirewalker ports`
         self.devices = []          # (kind, ip, mac, maker, name/note, network, source)
         self.selected = None
+        self.listening = None      # the running listen process (for Stop)
+        self.listen_stopped = False
         self.password = None
         self.password_used = 0.0
         self.served_sudo = set()   # sudo processes that already got the remembered password
@@ -557,16 +601,20 @@ class Window(Adw.ApplicationWindow):
         if not self.devices:
             self.dev_stack.set_visible_child_name("empty")
             return
-        for kind, ip, mac, maker, extra, net, _src in self.devices:
-            if kind == "self":
-                maker = extra = ""
-            sub = " · ".join(x for x in (maker, extra, mac, net if self.port() == "ALL" else "") if x)
-            r = row(ip, sub)
-            r.set_activatable(kind != "self")
-            if kind == "self":
-                r.add_suffix(label("this computer", ("dim-label",)))
-            self.dev_list.append(r)
+        for d in self.devices:
+            self.add_device_row(d)
         self.dev_stack.set_visible_child_name("list")
+
+    def add_device_row(self, d):
+        kind, ip, mac, maker, extra, net, _src = d
+        if kind == "self":
+            maker = extra = ""
+        sub = " · ".join(x for x in (maker, extra, mac, net if self.port() == "ALL" else "") if x)
+        r = row(ip, sub)
+        r.set_activatable(kind != "self")
+        if kind == "self":
+            r.add_suffix(label("this computer", ("dim-label",)))
+        self.dev_list.append(r)
 
     def scan(self):
         p = self.port()
@@ -587,20 +635,48 @@ class Window(Adw.ApplicationWindow):
         self.engine.run(["scan", "--port", p], done)
 
     def listen(self):
+        if self.listening is not None:          # the button says "Stop" while listening
+            self.stop_listen()
+            return
         p = self.port()
         if p is None:
             return
+        self.devices = []
+        self.show_devices("")
+        self.dev_heading.set_text("Listening… nobody heard yet")
+        self.dev_stack.set_visible_child_name("list")
         self.busy("Listening 30 s – power-cycle the device now", seconds=31)
+        self.listen_btn.set_sensitive(True)
+        self.listen_btn.set_label("Stop")
 
-        def done(_ok, rows, msgs):
-            self.idle()
-            self.devices = [(r[0], r[1], r[2], r[3], r[4], r[5], "listen") for r in rows if len(r) >= 6]
+        def heard(r):
+            if len(r) < 6:
+                return
+            d = (r[0], r[1], r[2], r[3], r[4], r[5], "listen")
+            self.devices.append(d)
+            self.add_device_row(d)
             n = len(self.devices)
-            self.show_devices(f"{n} device{'s' if n != 1 else ''} heard on the cable")
-            if not n:
-                self.toast(self.last_message(msgs, "Nobody talked"))
+            self.dev_heading.set_text(f"Listening… {n} device{'s' if n != 1 else ''} heard")
 
-        self.engine.run(["listen", "--port", p], done)
+        def done(_ok, msgs):
+            stopped = self.listening is None or self.listen_stopped
+            self.listening = None
+            self.listen_stopped = False
+            self.listen_btn.set_label("Listen")
+            self.idle()
+            n = len(self.devices)
+            self.dev_heading.set_text(f"{n} device{'s' if n != 1 else ''} heard on the cable")
+            if not n:
+                self.dev_stack.set_visible_child_name("empty")
+                self.toast("Stopped" if stopped else self.last_message(msgs, "Nobody talked"))
+
+        self.listen_stopped = False
+        self.listening = self.engine.stream(["listen", "--port", p], heard, done)
+
+    def stop_listen(self):
+        if self.listening is not None:
+            self.listen_stopped = True
+            self.listening.send_signal(15)
 
     def on_device_selected(self, _lb, r):
         if r is None:

@@ -56,7 +56,7 @@ echo "Listen parser (real ARP capture)"
 out=$(parse_arp eth0 <"$FIX/arp.txt")
 has "request → sender found" "$out" "192.168.0.10 00:1b:1b:11:22:33 eth0"
 has "reply → sender found" "$out" "192.168.0.1 fa:ed:a9:18:fc:88 eth0"
-has "probe → 'wants this IP'" "$out" "192.168.1.50 00:0e:8c:aa:bb:cc eth0 (checking if free"
+has "probe → 'wants this IP'" "$out" "192.168.1.50 00:0e:8c:aa:bb:cc eth0 wants this IP"
 
 echo "Switch finder (real LLDP + CDP frames)"
 out=$(parse_neighbour <"$FIX/lldp.txt")

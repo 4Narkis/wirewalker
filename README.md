@@ -39,7 +39,7 @@ wirewalker 0.3.0
 | | |
 |---|---|
 | **Scan** | Every device in your current network with IP, MAC, maker (e.g. "Siemens AG") and name. Each scan is saved as a text file for your site documentation. |
-| **Listen** | Finds devices with an **unknown or factory IP**, without being in their subnet. It listens 30 s for devices talking on the cable. Tip: power-cycle the device while it listens. |
+| **Listen** | Finds devices with an **unknown or factory IP**, without being in their subnet. Each device shows up the moment it talks; stop whenever you have what you need (max. 30 s). Tip: power-cycle the device while it listens. |
 | **Favourites** | Your usual site IPs with a name. `wirewalker set 2` or `wirewalker set siemens` and you're in. |
 | **Device check** | Ping, then 11 common ports (web, SSH, Siemens S7, Modbus TCP, OPC UA, MQTT, EtherNet/IP …), gently. Shows the web page link. |
 | **Cable check** | Link yes/no, speed, duplex (with hints like "10 Mbit/s = often a damaged cable"). Then waits for a managed switch to say its **name and port number** (LLDP/CDP). |
@@ -49,13 +49,23 @@ wirewalker 0.3.0
 
 ## Install
 
+**One line** (downloads the newest version, installs it, then installs the tools and the window in one go – asks once for your password):
+
+```text
+cd /tmp && curl -fsSL https://github.com/4Narkis/wirewalker/releases/latest/download/wirewalker.tar.gz | tar xz && ./wirewalker/install.sh
+```
+
+**Or download:** [wirewalker.tar.gz](https://github.com/4Narkis/wirewalker/releases/latest/download/wirewalker.tar.gz) (all versions: [Releases](https://github.com/4Narkis/wirewalker/releases)), unpack it, run `./install.sh`.
+
+**Or with git:**
+
 ```text
 git clone https://github.com/4Narkis/wirewalker.git
 cd wirewalker
 ./install.sh
 ```
 
-Then search **Wirewalker** in your app launcher (opens the window), or type `wirewalker` in a terminal (menu). It offers to install **all** the tools it needs in one go. The window needs Python with GTK4 and libadwaita 1.5 or newer – `wirewalker setup --gui` installs them.
+Then search **Wirewalker** in your app launcher (opens the window), or type `wirewalker` in a terminal (menu). The window needs Python with GTK4 and libadwaita 1.5 or newer – the installer puts them on for you.
 
 Remove: `./install.sh --uninstall` (your favourites, scans and undo history stay).
 

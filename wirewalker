@@ -482,45 +482,63 @@ do_scan() {
 # parse_arp NETWORK < tcpdump output – "IP MAC NETWORK [note]" per device
 parse_arp() {
   # line: "<time> SRC-MAC > DST, ethertype ARP …: Request who-has A tell B" or "Reply A is-at MAC"
-  awk -v net="$1" '
+  # fflush: hand on every line at once, so devices show up while listening (not after 30 s).
+  # mawk (Debian/Ubuntu default awk) also reads its input in blocks → -W interactive makes it read line by line.
+  local live=()
+  awk -W version 2>&1 | grep -qi mawk && live=(-W interactive)
+  awk "${live[@]}" -v net="$1" '
     / tell / { for (i = 1; i <= NF; i++) { if ($i == "who-has") want = $(i + 1); if ($i == "tell") { ip = $(i + 1); sub(/,$/, "", ip) } }
-               if (ip == "0.0.0.0") print want, $2, net, "(checking if free – it wants this IP)"; else print ip, $2, net }
-    / is-at / { for (i = 1; i <= NF; i++) if ($i == "Reply") { print $(i + 1), $2, net } }'
+               if (ip == "0.0.0.0") print want, $2, net, "wants this IP – checking if it is free"; else print ip, $2, net
+               fflush() }
+    / is-at / { for (i = 1; i <= NF; i++) if ($i == "Reply") { print $(i + 1), $2, net; fflush() } }'
+}
+
+# kill_tree PID – stop a process and everything it started (children first).
+# Root processes started with sudo end too: sudo passes the signal on to them.
+kill_tree() {
+  local c kids
+  kids=$(cat /proc/"$1"/task/*/children 2>/dev/null)
+  for c in $kids; do kill_tree "$c"; done
+  kill -TERM "$1" 2>/dev/null
+}
+
+# listen_port PORT – "ip mac network [note]" per device, the moment it is heard
+listen_port() {
+  run_root timeout "$LISTEN_SECONDS" "$(find_tool tcpdump)" -i "$1" -l -n -e arp 2>/dev/null | parse_arp "$1"
 }
 
 do_listen() {
   need tcpdump
   pick_port look
-  local names n tmp td
-  td=$(find_tool tcpdump)
+  local names n
   names=$(printf '%s ' "${PORTS[@]}")
   msg "${B}Listening $LISTEN_SECONDS s on: $names${N}(asks for sudo)"
   tell "Finds devices that talk on the cable, whatever their IP. Tip: power-cycle the device now, most announce themselves at start."
+  tell "Devices appear as they are heard. Ctrl+C stops early."
   root_ready || exit 1
-  tmp=$(mktemp -d)
-  for n in "${PORTS[@]}"; do                           # all networks at the same time
-    run_root timeout "$LISTEN_SECONDS" "$td" -i "$n" -l -n -e arp >"$tmp/$n" 2>/dev/null &
+  [ "$PLAIN" = 1 ] || printf '\n%-16s %-18s %-12s %s\n' "IP" "MAC" "Network" "Maker"
+  local ip mac net note count=0 src feeder
+  local -A seen=()
+  exec {src}< <(for n in "${PORTS[@]}"; do listen_port "$n" & done; wait)   # all networks at the same time
+  feeder=$!
+  trap 'kill_tree "$feeder"; exit 143' TERM INT          # Stop (window) or Ctrl+C: end the listeners at once
+  while read -r -u "$src" ip mac net note; do
+    if [ -z "$ip" ] || [ -n "${seen[$ip $mac $net]:-}" ]; then continue; fi
+    seen[$ip $mac $net]=1
+    count=$((count + 1))
+    if [ "$PLAIN" = 1 ]; then emit device "$ip" "$mac" "$(maker "$mac")" "$note" "$net"   # device ip mac maker note network
+    else printf '%-16s %-18s %-12s %s %s\n' "$ip" "$mac" "$net" "$(maker "$mac")" "$note"; fi
   done
-  wait
-  local found
-  found=$(for n in "${PORTS[@]}"; do parse_arp "$n" <"$tmp/$n"; done | sort -u)
-  rm -rf "$tmp"
-  if [ -z "$found" ]; then
+  exec {src}<&-
+  trap - TERM INT
+  if [ "$count" = 0 ]; then
     problem "nobody talked in $LISTEN_SECONDS s"
     tell "Cable plugged in? Device powered? Try again and power-cycle the device while listening."
-    return
-  fi
-  local ip mac net note
-  if [ "$PLAIN" = 1 ]; then                             # device ip mac maker note network
-    while read -r ip mac net note; do emit device "$ip" "$mac" "$(maker "$mac")" "$note" "$net"; done <<<"$found"
     return 0
   fi
-  printf '\n%-16s %-18s %-12s %s\n' "IP" "MAC" "Network" "Maker"
-  while read -r ip mac net note; do
-    printf '%-16s %-18s %-12s %s %s\n' "$ip" "$mac" "$net" "$(maker "$mac")" "$note"
-  done <<<"$found"
-  echo
-  tell "To reach a device: set an IP in its subnet, e.g. device 192.168.0.10 → wirewalker set 192.168.0.199/24"
+  [ "$PLAIN" = 1 ] || echo
+  good "$count device(s) heard"
+  tell "To reach a device: set an IP in its subnet, e.g. device 192.168.0.10 → wirewalker join 192.168.0.10"
 }
 
 set_ip() {   # set_ip 192.168.10.199/24
