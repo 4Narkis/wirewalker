@@ -87,6 +87,22 @@ else
   echo "  skip  nmap or python3 missing"
 fi
 
+echo "Machine mode for the window (--plain)"
+out=$(main --plain tools 2>/dev/null)
+same "tools: 8 programs + the window" "$(wc -l <<<"$out")" "9"
+has "tools: tab-separated" "$out" $'arp-scan\t'
+out=$(main --plain fav add 192.168.7.199 Site Seven 2>/dev/null)
+same "fav add: nothing on stdout (message goes to stderr)" "$out" ""
+has "fav add: message on stderr" "$( (main --plain fav add 10.0.0.199/16 Big Site) 2>&1 >/dev/null)" "saved: 10.0.0.199/16  Big Site"
+same "fav list --plain" "$(main --plain fav 2>/dev/null)" $'1\t192.168.7.199/24\tSite Seven\n2\t10.0.0.199/16\tBig Site'
+(main --plain fav del 1) >/dev/null 2>&1
+same "fav del 1 → one left" "$(main --plain fav 2>/dev/null)" $'1\t10.0.0.199/16\tBig Site'
+[ -s "$FAVS.bak" ] && ok "fav del keeps the old list as .bak" || bad "fav .bak" "missing"
+WIREWALKER_PORTS=eth9 bash "$HERE/wirewalker" --plain set 10.1.1.1/24 --port nope >/dev/null 2>"$HOME/err"
+same "wrong --port → exit 1" "$?" "1"
+has "wrong --port → says why" "$(cat "$HOME/err")" "nope can't be used for this"
+PLAIN=1 yes "question?" && bad "--plain never asks" "said yes" || ok "--plain never asks (answers no)"
+
 echo "Undo (fake port wwtest0)"
 if [ "$(id -u)" = 0 ] && { ip link add wwtest0 type dummy 2>/dev/null || ip link add wwtest0 type veth peer name wwtest1 2>/dev/null; }; then
   export WIREWALKER_PORTS=wwtest0 ASSUME_YES=1
@@ -103,6 +119,20 @@ if [ "$(id -u)" = 0 ] && { ip link add wwtest0 type dummy 2>/dev/null || ip link
   same "nothing left to undo" "$(do_undo)" "$(good "nothing to undo")"
   done_files=("$UNDODIR"/*.done)
   same "undo files kept as .done" "${#done_files[@]}" "2"
+  (join_ip 192.168.60.10) >/dev/null
+  same "join 192.168.60.10 → this computer .199" "$(addrs)" "192.168.60.199/24 "
+  (join_ip 192.168.60.199) >/dev/null
+  same "join a device that is .199 → this computer .198" "$(addrs)" "192.168.60.198/24 "
+  out=$(PLAIN=1 do_history 2>/dev/null)
+  same "history --plain: 4 changes" "$(wc -l <<<"$out")" "4"
+  has "history --plain: newest first, can be undone" "$(head -1 <<<"$out")" $'undo\t'
+  has "history --plain: newest is the second join" "$(head -1 <<<"$out")" "set 192.168.60.198/24"
+  out=$(bash "$HERE/wirewalker" --plain --yes set 192.168.61.5 --port wwtest0 2>&1 >/dev/null)
+  same "set via command line (--plain --port --yes) → exit 0" "$?" "0"
+  same "set via command line changed the port" "$(addrs)" "192.168.61.5/24 "
+  out=$(bash "$HERE/wirewalker" --plain ports 2>/dev/null)
+  has "ports --plain lists the port, changeable" "$out" $'wwtest0\t'
+  [ "$(cut -f5 <<<"$out")" = 1 ] && ok "ports --plain: changeable = 1" || bad "ports changeable" "$out"
   ip link del wwtest0
   unset WIREWALKER_PORTS ASSUME_YES
 else

@@ -4,10 +4,16 @@
 
 **Walks the cable and tells you what is on it.** Find every device on a cable, find the ones with an unknown IP, switch your laptop's fixed IP with one keypress, check the cable and the device – and undo any change.
 
-Made by an electrician for site work: PLCs, KNX/IP interfaces, ASi gateways, building automation, cameras, anything with an Ethernet port. One small Bash script, a plain numbered menu, no cloud, no account.
+Made by an electrician for site work: PLCs, KNX/IP interfaces, ASi gateways, building automation, cameras, anything with an Ethernet port. A window that looks like the rest of your desktop, and the same functions as a plain numbered menu in the terminal. No cloud, no account.
+
+![Wirewalker window: devices on the cable and a device check](docs/window.png)
+
+It follows your system's light or dark style.
+
+<details><summary>Terminal menu (<code>wirewalker</code>)</summary>
 
 ```text
-wirewalker 0.2.0
+wirewalker 0.3.0
   · enx00e04c680123 (USB adapter, cable plugged in) · now: 192.168.10.199/24
  FIND
   1  Scan: who is on this network? (IP + maker + name)
@@ -26,6 +32,8 @@ wirewalker 0.2.0
   q  Quit
 ```
 
+</details>
+
 ## What it does
 
 | | |
@@ -36,6 +44,7 @@ wirewalker 0.2.0
 | **Device check** | Ping, then 11 common ports (web, SSH, Siemens S7, Modbus TCP, OPC UA, MQTT, EtherNet/IP …), gently. Shows the web page link. |
 | **Cable check** | Link yes/no, speed, duplex (with hints like "10 Mbit/s = often a damaged cable"). Then waits for a managed switch to say its **name and port number** (LLDP/CDP). |
 | **Undo** | Every IP change saves the old state first. `wirewalker undo` puts it back – step by step, as far back as you like. |
+| **Join its subnet** | Found a device in another subnet? One click gives your computer a free IP next to it (device .10 → you .199). |
 | **Safe** | Refuses an IP that another device already uses. Never touches Wi-Fi, so your internet keeps working. Never sets a gateway. Never touches bridges. |
 
 ## Install
@@ -46,13 +55,13 @@ cd wirewalker
 ./install.sh
 ```
 
-Then type `wirewalker`, or search **Wirewalker** in your app launcher. On first start it offers to install **all** the tools it needs in one go.
+Then search **Wirewalker** in your app launcher (opens the window), or type `wirewalker` in a terminal (menu). It offers to install **all** the tools it needs in one go. The window needs Python with GTK4 and libadwaita 1.5 or newer – `wirewalker setup --gui` installs them.
 
 Remove: `./install.sh --uninstall` (your favourites, scans and undo history stay).
 
 ## Works on
 
-Every pull request is tested automatically in clean containers: **Arch, Debian, Ubuntu, Fedora, openSUSE Tumbleweed** – install all tools, check every tool is found, run the tests.
+Every pull request is tested automatically in clean containers: **Arch, Debian, Ubuntu, Fedora, openSUSE Tumbleweed, openSUSE Leap 16** – install all tools and the window's packages, check every one is found, run the tests. On Ubuntu the window is also opened on a virtual screen and every page is checked.
 
 | System | Note |
 |---|---|
@@ -71,6 +80,7 @@ Every pull request is tested automatically in clean containers: **Arch, Debian, 
 | `nmap` | device check: open ports | nmap (all) |
 | `ethtool` | cable check: link and speed | ethtool (all) |
 | `avahi-resolve` | device names in the scan | avahi · avahi-utils · avahi-tools · avahi-utils |
+| window | `wirewalker gui` | python-gobject gtk4 libadwaita · python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 · python3-gobject gtk4 libadwaita · python3-gobject typelib-1_0-Gtk-4_0 typelib-1_0-Adw-1 |
 
 `wirewalker tools` shows the same list with ✓/✗ for your computer. `wirewalker setup` installs the missing ones.
 
@@ -78,6 +88,7 @@ Every pull request is tested automatically in clean containers: **Arch, Debian, 
 
 | Command | Does |
 |---|---|
+| `wirewalker gui` | the window (`--scan` scans right away) |
 | `wirewalker` | menu |
 | `wirewalker scan` | who is on this network |
 | `wirewalker listen` | find devices with an unknown IP |
@@ -86,9 +97,12 @@ Every pull request is tested automatically in clean containers: **Arch, Debian, 
 | `wirewalker dhcp` | back to automatic |
 | `wirewalker check 192.168.0.10` | device check |
 | `wirewalker cable` | cable check |
-| `wirewalker undo` | undo the last change |
+| `wirewalker join 192.168.0.10` | free IP next to that device (.199) |
+| `wirewalker undo` · `wirewalker history` | undo the last change · list of changes |
 | `wirewalker fav` · `wirewalker fav add` | list · add favourites |
-| `wirewalker tools` · `wirewalker setup` | list tools · install missing ones |
+| `wirewalker tools` · `wirewalker setup [--gui]` | list tools · install missing ones (and the window's) |
+
+For scripts: `--plain` gives tab-separated data and never asks, `--port NAME`, `--yes`. The window uses exactly this.
 
 ## How it works
 
@@ -98,12 +112,14 @@ Every pull request is tested automatically in clean containers: **Arch, Debian, 
 - Favourites: `~/.config/wirewalker/favourites`, one line per entry: `192.168.10.199/24  Site A, ASi gateway`.
 - Scans: `~/.local/state/wirewalker/`.
 - Scan, listen and the switch finder need `sudo` (they read the network card directly).
+- **Password in the window**: sudo asks the window (`sudo -A`). The window keeps the password in memory while it is open, forgets it after 10 minutes without use or when you close it (menu: "Forget password"). It is never written to disk. No polkit agent needed.
+- The window is only a face: every job runs through the same `wirewalker` script, so window and terminal always do the same.
 
-Requirements: Linux, Bash. Everything else: `wirewalker setup`.
+Requirements: Linux, Bash. Everything else: `wirewalker setup` (and `wirewalker setup --gui` for the window).
 
 ## Kurz auf Deutsch
 
-Für die Baustelle: Geräte am Kabel finden (auch mit unbekannter IP), feste IP mit einem Tastendruck setzen, Favoriten pro Anlage, Gerät und Kabel prüfen (welcher Switch-Port?), jede Änderung rückgängig machen. `./install.sh`, dann `wirewalker`.
+Für die Baustelle: Geräte am Kabel finden (auch mit unbekannter IP), feste IP mit einem Tastendruck setzen, Favoriten pro Anlage, Gerät und Kabel prüfen (welcher Switch-Port?), jede Änderung rückgängig machen. Mit Fenster (hell/dunkel wie dein System) oder Terminal-Menü. `./install.sh`, dann **Wirewalker** im App-Starter.
 
 ## Support
 
