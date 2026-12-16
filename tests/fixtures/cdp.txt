@@ -1,0 +1,5 @@
+20:12:52.307615 00:0c:29:11:22:33 > 01:00:0c:cc:cc:cc, LLC, dsap SNAP (0xaa) Individual, ssap SNAP (0xaa) Command, ctrl 0x03: oui Cisco (0x00000c), pid CDP (0x2000), length 78: CDPv2, ttl: 180s, checksum: 0x58ff (unverified), length 78
+	Device-ID (0x01), value length: 9 bytes: 'core-sw01'
+	Address (0x02), value length: 13 bytes: IPv4 (1) 10.0.0.1
+	Port-ID (0x03), value length: 21 bytes: 'GigabitEthernet1/0/12'
+	Platform (0x06), value length: 15 bytes: 'cisco WS-C2960X'
