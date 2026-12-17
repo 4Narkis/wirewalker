@@ -35,7 +35,7 @@
 # HOW THIS IS BUILT: settings, the tool list, small helpers, one function per job, the command list at the bottom.
 
 set -u
-VERSION="0.4.0"
+VERSION="0.5.0"
 
 # ------------------------------------------------------------------ settings
 PROFILE="Direct cable"                                   # NetworkManager profile name

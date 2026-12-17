@@ -23,7 +23,7 @@ jobs:
       - name: build the download
         run: |
           mkdir -p dist/wirewalker
-          cp wirewalker wirewalker-gui wirewalker-printers install.sh wirewalker.desktop README.md LICENSE CHANGELOG.md AGENTS.md dist/wirewalker/
+          cp wirewalker wirewalker-gui wirewalker-printers guides.json install.sh wirewalker.desktop README.md LICENSE CHANGELOG.md AGENTS.md dist/wirewalker/
           tar -C dist -czf dist/wirewalker.tar.gz wirewalker
           cp dist/wirewalker.tar.gz "dist/wirewalker-${GITHUB_REF_NAME#v}.tar.gz"
           (cd dist && sha256sum wirewalker*.tar.gz > SHA256SUMS)
