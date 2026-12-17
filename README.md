@@ -95,7 +95,7 @@ Every pull request is tested automatically in clean containers: **Arch, Debian, 
 | `ethtool` | cable check: link and speed | ethtool (all) |
 | `avahi-resolve` | device names in the scan | avahi · avahi-utils · avahi-tools · avahi-utils |
 | `python3` | printer search | python · python3 · python3 · python3 |
-| `lpadmin` | add a found printer (CUPS) | cups · cups-client · cups-client · cups-client |
+| `lpadmin` | add a found printer (CUPS) | cups · cups-client · cups · cups-client |
 | window | `wirewalker gui` | python-gobject gtk4 libadwaita · python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 · python3-gobject gtk4 libadwaita · python3-gobject typelib-1_0-Gtk-4_0 typelib-1_0-Adw-1 |
 
 `wirewalker tools` shows the same list with ✓/✗ for your computer. `wirewalker setup` installs the missing ones.

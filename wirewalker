@@ -59,7 +59,7 @@ nmap|device check: open ports, web page|nmap|nmap|nmap|nmap
 ethtool|cable check: link and speed|ethtool|ethtool|ethtool|ethtool
 avahi-resolve|device names in the scan (needs avahi-daemon running)|avahi|avahi-utils|avahi-tools|avahi-utils
 python3|find printers (asks each printer about itself)|python|python3|python3|python3
-lpadmin|add a found printer (CUPS)|cups|cups-client|cups-client|cups-client"
+lpadmin|add a found printer (CUPS)|cups|cups-client|cups|cups-client"
 
 # packages for the window (wirewalker gui): Python + GTK4 + libadwaita.  family|packages
 GUI_PKGS="arch|python python-gobject gtk4 libadwaita
