@@ -105,7 +105,11 @@ PLAIN=1 yes "question?" && bad "--plain never asks" "said yes" || ok "--plain ne
 
 echo "Printer finder (wirewalker-printers)"
 pyt() { python3 - "$HERE" <<<"$1"; }
-LOAD='import sys, importlib.machinery as m; P = m.SourceFileLoader("wp", sys.argv[1] + "/wirewalker-printers").load_module(); F = m.SourceFileLoader("fp", sys.argv[1] + "/tests/fake-printer.py").load_module()'
+# load files without .py ending as modules (exec_module: load_module is gone in newer Python, Fedora 12/2026)
+LOAD='import sys, importlib.util as u, importlib.machinery as m
+def load(name, path):
+    loader = m.SourceFileLoader(name, path); mod = u.module_from_spec(u.spec_from_loader(name, loader)); loader.exec_module(mod); return mod
+P = load("wp", sys.argv[1] + "/wirewalker-printers"); F = load("fp", sys.argv[1] + "/tests/fake-printer.py")'
 same "IPP answer is read (model, toner, state)" "$(pyt "$LOAD
 st, a = P.ipp_parse(F.response(7))
 print(st, a['printer-make-and-model'][0], a['marker-levels'], P.STATES[a['printer-state'][0]], a['color-supported'][0])")" "0 Kyocera ECOSYS P5021cdn [80, 45, -1, 5] ready True"
