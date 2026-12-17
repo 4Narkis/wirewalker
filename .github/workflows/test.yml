@@ -14,12 +14,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: shellcheck
-        run: shellcheck wirewalker install.sh tests/run.sh
-      - name: install all tools with wirewalker itself
-        run: sudo ./wirewalker setup --yes
+      - name: shellcheck + pyflakes
+        run: |
+          shellcheck wirewalker install.sh tests/run.sh tests/gui-smoke.sh
+          sudo apt-get install -y -qq pyflakes3 >/dev/null && pyflakes3 wirewalker-gui
+      - name: install all tools + the window's packages with wirewalker itself
+        run: sudo ./wirewalker setup --gui --yes
       - name: tests
         run: sudo bash tests/run.sh
+      - name: window test (virtual screen, every page)
+        run: |
+          sudo apt-get install -y -qq xvfb imagemagick librsvg2-common >/dev/null
+          bash tests/gui-smoke.sh "$RUNNER_TEMP/gui"
+      - name: keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: window-screenshots
+          path: ${{ runner.temp }}/gui/*.png
 
   # One clean container per distro: wirewalker installs its tools, then every tool must be found, then the tests run.
   distros:
@@ -58,5 +70,9 @@ jobs:
           fi
           echo "::error::missing: ${missing:-nothing} – expected missing: ${{ matrix.known_missing }}"
           exit 1
+      - name: window packages (wirewalker setup --gui)
+        run: |
+          bash ./wirewalker setup --gui --yes || true
+          bash -c 'source ./wirewalker; gui_ready' || { echo "::error::window packages missing or libadwaita too old"; exit 1; }
       - name: tests
         run: bash tests/run.sh

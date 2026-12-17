@@ -1,0 +1,926 @@
+#!/usr/bin/env python3
+"""Wirewalker window (GTK4 + libadwaita).
+
+The window is only a face: every job is done by the `wirewalker` script (the engine),
+called with --plain, so terminal and window always behave the same.
+
+Root rights: the engine runs `sudo -A`. sudo then asks this window for the password
+(through a tiny askpass helper and a private socket). The window keeps the password
+in memory while it is open and forgets it after 10 minutes without use.
+
+Start: `wirewalker gui` (sets WIREWALKER_ENGINE). Helper mode: `wirewalker-gui --askpass PROMPT`.
+"""
+import os
+import sys
+
+APP_ID = "io.github.narkis.Wirewalker"
+PASSWORD_MINUTES = 10
+
+
+# ---------------------------------------------------------------- askpass helper (no GTK needed)
+def askpass(prompt):
+    """Called by sudo (through the helper script). Asks the window, prints the password."""
+    import socket
+    path = os.environ.get("WW_ASKPASS_SOCK", "")
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.connect(path)
+            # the parent of this process is the sudo that asks: same sudo asking again = wrong password
+            s.sendall(f"{os.getppid()}\t{prompt}\n".encode())
+            data = b""
+            while chunk := s.recv(4096):
+                data += chunk
+    except OSError:
+        return 1
+    if not data:
+        return 1                      # cancelled
+    sys.stdout.write(data.decode())
+    return 0
+
+
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "--askpass":
+    sys.exit(askpass(" ".join(sys.argv[2:])))
+
+# ---------------------------------------------------------------- the window
+import shutil      # noqa: E402
+import tempfile    # noqa: E402
+import time        # noqa: E402
+
+import gi          # noqa: E402
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
+
+DEBUG = os.environ.get("WIREWALKER_DEBUG") == "1"   # logs password EVENTS to stderr – never the password
+
+
+def debug(*args):
+    if DEBUG:
+        print("[wirewalker-gui]", *args, file=sys.stderr, flush=True)
+
+
+ENGINE = os.environ.get("WIREWALKER_ENGINE") or shutil.which("wirewalker") or "wirewalker"
+KIND = {"usb": "USB adapter", "built-in": "built-in", "wifi": "Wi-Fi", "bridge": "bridge", "in-bridge": "cable in bridge"}
+
+
+def label(text="", css=(), xalign=0.0, wrap=False, selectable=False):
+    w = Gtk.Label(label=text, xalign=xalign, wrap=wrap, selectable=selectable)
+    for c in css:
+        w.add_css_class(c)
+    return w
+
+
+def boxed_list():
+    lb = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+    lb.add_css_class("boxed-list")
+    return lb
+
+
+def clear(listbox):
+    while (child := listbox.get_first_child()) is not None:
+        listbox.remove(child)
+
+
+def row(title, subtitle="", mono=False):
+    r = Adw.ActionRow(title=GLib.markup_escape_text(title), subtitle=GLib.markup_escape_text(subtitle))
+    if mono:
+        r.add_css_class("monospace")
+    return r
+
+
+def page_box():
+    """Scrollable, centred column like GNOME Settings."""
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
+                  margin_top=24, margin_bottom=24, margin_start=12, margin_end=12)
+    clamp = Adw.Clamp(maximum_size=720, child=box)
+    scroller = Gtk.ScrolledWindow(child=clamp, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+    return scroller, box
+
+
+def section(title, child, description=""):
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    box.append(label(title, ("heading",)))
+    if description:
+        box.append(label(description, ("dim-label",), wrap=True))
+    box.append(child)
+    return box
+
+
+class Engine:
+    """Runs `wirewalker --plain …` without blocking the window."""
+
+    def __init__(self, env):
+        self.env = env
+
+    def run(self, args, done):
+        launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE)
+        for k, v in self.env.items():
+            launcher.setenv(k, v, True)
+        try:
+            proc = launcher.spawnv([ENGINE, "--plain", *args])
+        except GLib.Error as e:
+            done(False, [], [f"✗ could not start {ENGINE}: {e.message}"])
+            return
+
+        def finished(p, res):
+            try:
+                _, out, err = p.communicate_utf8_finish(res)
+            except GLib.Error as e:
+                out, err = "", f"✗ {e.message}"
+            rows = [line.split("\t") for line in (out or "").splitlines() if line]
+            msgs = [m.strip() for m in (err or "").splitlines() if m.strip()]
+            done(p.get_successful(), rows, msgs)
+
+        proc.communicate_utf8_async(None, None, finished)
+
+    def stream(self, args, on_row, done):
+        """Like run(), but calls on_row(fields) for every data line the moment it arrives.
+        Returns the process (proc.send_signal(15) stops it early)."""
+        launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE)
+        for k, v in self.env.items():
+            launcher.setenv(k, v, True)
+        try:
+            proc = launcher.spawnv([ENGINE, "--plain", *args])
+        except GLib.Error as e:
+            done(False, [f"✗ could not start {ENGINE}: {e.message}"])
+            return None
+        err = Gio.MemoryOutputStream.new_resizable()
+        state = {"left": 3}          # stdout finished, stderr copied, process ended
+
+        def step():
+            state["left"] -= 1
+            if state["left"] == 0:
+                text = bytes(err.steal_as_bytes().get_data() or b"").decode(errors="replace")
+                done(proc.get_if_exited() and proc.get_exit_status() == 0,
+                     [m.strip() for m in text.splitlines() if m.strip()])
+
+        out = Gio.DataInputStream.new(proc.get_stdout_pipe())
+
+        def got_line(stream, res):
+            try:
+                line, _ = stream.read_line_finish_utf8(res)
+            except GLib.Error:
+                line = None
+            if line is None:
+                step()
+                return
+            if line:
+                on_row(line.split("\t"))
+            stream.read_line_async(GLib.PRIORITY_DEFAULT, None, got_line)
+
+        out.read_line_async(GLib.PRIORITY_DEFAULT, None, got_line)
+        err.splice_async(proc.get_stderr_pipe(),
+                         Gio.OutputStreamSpliceFlags.CLOSE_SOURCE | Gio.OutputStreamSpliceFlags.CLOSE_TARGET,
+                         GLib.PRIORITY_DEFAULT, None, lambda o, r: (o.splice_finish(r), step()))
+        proc.wait_async(None, lambda p, r: (p.wait_finish(r), step()))
+        return proc
+
+
+class Window(Adw.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="Wirewalker", default_width=1000, default_height=680)
+        self.ports = []            # rows from `wirewalker ports`
+        self.devices = []          # (kind, ip, mac, maker, name/note, network, source)
+        self.selected = None
+        self.listening = None      # the running listen process (for Stop)
+        self.listen_stopped = False
+        self.password = None
+        self.password_used = 0.0
+        self.served_sudo = set()   # sudo processes that already got the remembered password
+        self.pending = []          # askpass connections waiting for the password dialog
+        self.asking = False
+
+        self.setup_askpass()
+        self.engine = Engine({"SUDO_ASKPASS": self.askpass_script, "WW_ASKPASS_SOCK": self.sock_path})
+
+        self.toasts = Adw.ToastOverlay()
+        self.split = Adw.NavigationSplitView(min_sidebar_width=220, max_sidebar_width=280)
+        self.toasts.set_child(self.split)
+        self.set_content(self.toasts)
+
+        self.build_sidebar()
+        self.build_content()
+        self.connect("close-request", self.on_close)
+
+        self.refresh_ports()
+        self.refresh_favourites()
+        self.check_tools()
+        GLib.timeout_add_seconds(4, self.refresh_ports_tick)
+
+    # ------------------------------------------------------------ password (askpass)
+    def setup_askpass(self):
+        self.rundir = tempfile.mkdtemp(prefix="wirewalker-")          # mode 700: only you can reach the socket
+        self.sock_path = os.path.join(self.rundir, "askpass.sock")
+        self.askpass_script = os.path.join(self.rundir, "askpass")
+        me = os.path.abspath(__file__)
+        with open(self.askpass_script, "w") as f:
+            f.write(f'#!/bin/sh\nexec {sys.executable} "{me}" --askpass "$@"\n')
+        os.chmod(self.askpass_script, 0o700)
+        self.service = Gio.SocketService()
+        self.service.add_address(Gio.UnixSocketAddress.new(self.sock_path), Gio.SocketType.STREAM,
+                                 Gio.SocketProtocol.DEFAULT, None)
+        self.service.connect("incoming", self.on_askpass)
+        self.service.start()
+
+    def on_askpass(self, _service, conn, _source):
+        stream = Gio.DataInputStream.new(conn.get_input_stream())
+
+        def got_line(s, res):
+            try:
+                line, _ = s.read_line_finish_utf8(res)
+            except GLib.Error:
+                conn.close(None)
+                return
+            sudo_pid, _, prompt = (line or "").partition("\t")
+            fresh = bool(self.password) and time.monotonic() - self.password_used < PASSWORD_MINUTES * 60
+            debug(f"askpass request from sudo {sudo_pid}: remembered={fresh} served-before={sudo_pid in self.served_sudo}")
+            if fresh and sudo_pid not in self.served_sudo:
+                self.served_sudo.add(sudo_pid)
+                self.answer(conn, self.password)
+                return
+            wrong = fresh and sudo_pid in self.served_sudo     # same sudo asks again → the password was wrong
+            if wrong:
+                self.password = None
+            self.served_sudo.add(sudo_pid)
+            self.pending.append(conn)
+            if not self.asking:
+                self.ask_password(prompt, wrong)
+
+        stream.read_line_async(GLib.PRIORITY_DEFAULT, None, got_line)
+        return True
+
+    def answer(self, conn, password):
+        try:
+            if password:
+                conn.get_output_stream().write_all((password + "\n").encode(), None)
+                self.password_used = time.monotonic()
+            conn.close(None)
+        except GLib.Error:
+            pass
+
+    def ask_password(self, prompt, wrong):
+        self.asking = True
+        entry = Gtk.PasswordEntry(show_peek_icon=True, activates_default=True)
+        body = "Scanning and listening read the network card directly, so they need root rights."
+        if wrong:
+            body = "That password didn't work. Try again."
+        dialog = Adw.AlertDialog(heading="Password", body=body)
+        dialog.set_extra_child(entry)
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("ok", "Unlock")
+        dialog.set_response_appearance("ok", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("ok")
+        dialog.set_close_response("cancel")
+
+        def response(_d, resp):
+            pw = entry.get_text() if resp == "ok" else ""
+            debug(f"password dialog: {resp}, {len(pw)} characters, answering {len(self.pending)} request(s)")
+            if pw:
+                self.password = pw
+            for c in self.pending:
+                self.answer(c, pw)
+            self.pending = []
+            self.asking = False
+
+        dialog.connect("response", response)
+        dialog.present(self)
+        GLib.idle_add(lambda: entry.grab_focus() and False)   # False = run once
+
+    def on_close(self, *_):
+        self.password = None
+        shutil.rmtree(self.rundir, ignore_errors=True)
+        return False
+
+    # ------------------------------------------------------------ layout
+    def build_sidebar(self):
+        view = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+        menu = Gio.Menu()
+        menu.append("Refresh networks", "win.refresh")
+        menu.append("Forget password", "win.forget")
+        menu.append("About Wirewalker", "win.about")
+        header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menu"))
+        view.add_top_bar(header)
+        for name, cb in (("refresh", lambda *_: self.refresh_ports()),
+                         ("forget", lambda *_: self.forget_password()),
+                         ("about", lambda *_: self.show_about())):
+            act = Gio.SimpleAction.new(name, None)
+            act.connect("activate", cb)
+            self.add_action(act)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=6, margin_start=6, margin_end=6)
+        self.nav = Gtk.ListBox()
+        self.nav.add_css_class("navigation-sidebar")
+        self.pages = [("devices", "Devices", "network-workgroup-symbolic"),
+                      ("ip", "Fixed IP", "network-wired-symbolic"),
+                      ("cable", "Cable check", "network-wired-acquiring-symbolic"),
+                      ("history", "History", "document-open-recent-symbolic"),
+                      ("tools", "Tools", "applications-utilities-symbolic")]
+        for _key, title, icon in self.pages:
+            line = Gtk.Box(spacing=12, margin_top=6, margin_bottom=6, margin_start=6)
+            line.append(Gtk.Image(icon_name=icon))
+            line.append(label(title))
+            self.nav.append(line)
+        self.nav.connect("row-selected", self.on_nav)
+        box.append(self.nav)
+
+        box.append(label("Favourites", ("caption-heading", "dim-label"), xalign=0.0))
+        self.fav_list = Gtk.ListBox()
+        self.fav_list.add_css_class("navigation-sidebar")
+        self.fav_list.connect("row-activated", self.on_fav)
+        box.append(self.fav_list)
+
+        view.set_content(Gtk.ScrolledWindow(child=box, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER))
+        self.split.set_sidebar(Adw.NavigationPage(title="Wirewalker", child=view))
+
+    def build_content(self):
+        view = Adw.ToolbarView()
+        header = Adw.HeaderBar()
+        self.port_model = Gtk.StringList()
+        self.port_pick = Gtk.DropDown(model=self.port_model, tooltip_text="Network")
+        self.port_pick.connect("notify::selected", lambda *_: self.on_port_changed())
+        header.pack_start(self.port_pick)
+        self.scan_btn = Gtk.Button(label="Scan", tooltip_text="Who is on this network?")
+        self.scan_btn.add_css_class("suggested-action")
+        self.scan_btn.connect("clicked", lambda *_: self.scan())
+        self.listen_btn = Gtk.Button(label="Listen", tooltip_text="Find devices with an unknown IP (30 s)")
+        self.listen_btn.connect("clicked", lambda *_: self.listen())
+        header.pack_end(self.listen_btn)
+        header.pack_end(self.scan_btn)
+        self.title = Adw.WindowTitle(title="Devices", subtitle="")
+        header.set_title_widget(self.title)
+        view.add_top_bar(header)
+
+        self.banner = Adw.Banner(button_label="Install")
+        self.banner.connect("button-clicked", lambda *_: self.install_tools())
+        view.add_top_bar(self.banner)
+
+        self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
+        self.stack.add_named(self.build_devices(), "devices")
+        self.stack.add_named(self.build_ip(), "ip")
+        self.stack.add_named(self.build_cable(), "cable")
+        self.stack.add_named(self.build_history(), "history")
+        self.stack.add_named(self.build_tools(), "tools")
+        view.set_content(self.stack)
+
+        self.progress = Gtk.ProgressBar(visible=False)
+        self.progress.add_css_class("osd")
+        view.add_bottom_bar(self.progress)
+
+        self.split.set_content(Adw.NavigationPage(title="Devices", child=view))
+        self.nav.select_row(self.nav.get_row_at_index(0))
+
+    # ------------------------------------------------------------ pages
+    def build_devices(self):
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.empty = Adw.StatusPage(icon_name="network-workgroup-symbolic", title="Find devices on the cable",
+                                    description="Scan shows who is on your network.\n"
+                                                "Listen finds devices with an unknown or factory IP.",
+                                    vexpand=True)
+        scroller, box = page_box()
+        self.dev_box = box
+        self.dev_list = boxed_list()
+        self.dev_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.dev_list.connect("row-selected", self.on_device_selected)
+        self.dev_heading = label("", ("heading",))
+        box.append(self.dev_heading)
+        box.append(self.dev_list)
+        self.check_group = boxed_list()
+        self.check_section = section("Device check", self.check_group)
+        self.check_section.set_visible(False)
+        box.append(self.check_section)
+
+        self.dev_stack = Gtk.Stack()
+        self.dev_stack.add_named(self.empty, "empty")
+        self.dev_stack.add_named(scroller, "list")
+        self.dev_stack.set_vexpand(True)
+        outer.append(self.dev_stack)
+
+        self.action_bar = Gtk.ActionBar(revealed=False)
+        self.sel_label = label("", ("monospace",))
+        self.action_bar.pack_start(self.sel_label)
+        for text, cb, tip in (("Check device", self.check_selected, "Ping and common ports"),
+                              ("Open web page", self.open_selected, "Open http://IP in your browser"),
+                              ("Join its subnet", self.join_selected, "Give this computer a free IP in the device's subnet"),
+                              ("Copy IP", self.copy_selected, "Copy the IP address")):
+            b = Gtk.Button(label=text, tooltip_text=tip)
+            if cb == self.check_selected:
+                b.add_css_class("suggested-action")
+            b.connect("clicked", lambda _b, f=cb: f())
+            self.action_bar.pack_end(b)
+        outer.append(self.action_bar)
+        return outer
+
+    def build_ip(self):
+        scroller, box = page_box()
+        self.ip_info = label("", ("dim-label",), wrap=True)
+        box.append(self.ip_info)
+        group = boxed_list()
+        self.ip_entry = Adw.EntryRow(title="IP address / prefix", show_apply_button=True)
+        self.ip_entry.add_css_class("monospace")
+        self.ip_entry.connect("apply", lambda *_: self.set_ip(self.ip_entry.get_text().strip()))
+        group.append(self.ip_entry)
+        dhcp = Adw.ButtonRow(title="Back to automatic (DHCP)") if hasattr(Adw, "ButtonRow") else None
+        if dhcp:
+            dhcp.connect("activated", lambda *_: self.dhcp())
+            group.append(dhcp)
+        box.append(section("Fixed IP", group, "Example: 192.168.10.199/24. Without /prefix, /24 is used. "
+                                              "Wi-Fi and internet stay as they are; no gateway is set."))
+        if not dhcp:
+            b = Gtk.Button(label="Back to automatic (DHCP)", halign=Gtk.Align.START)
+            b.connect("clicked", lambda *_: self.dhcp())
+            box.append(b)
+        fav = boxed_list()
+        self.fav_name = Adw.EntryRow(title="Name for the current IP", show_apply_button=True)
+        self.fav_name.connect("apply", lambda *_: self.save_favourite())
+        fav.append(self.fav_name)
+        box.append(section("Save as favourite", fav, "Saves this network's current IP with a name, e.g. the site."))
+        self.fav_manage = boxed_list()
+        box.append(section("Your favourites", self.fav_manage))
+        return scroller
+
+    def build_cable(self):
+        scroller, box = page_box()
+        btn = Gtk.Button(label="Check cable", halign=Gtk.Align.START)
+        btn.add_css_class("suggested-action")
+        btn.connect("clicked", lambda *_: self.cable())
+        self.cable_btn = btn
+        box.append(section("Cable check", btn, "Link, speed and duplex. Then waits up to a minute for a managed "
+                                               "switch to tell its name and port number (LLDP/CDP)."))
+        self.cable_list = boxed_list()
+        self.cable_list.set_visible(False)
+        box.append(self.cable_list)
+        return scroller
+
+    def build_history(self):
+        scroller, box = page_box()
+        btn = Gtk.Button(label="Undo last change", halign=Gtk.Align.START)
+        btn.connect("clicked", lambda *_: self.undo())
+        box.append(section("IP changes", btn, "Every change saves the old state first. Undo goes back one step at a time."))
+        self.hist_list = boxed_list()
+        box.append(self.hist_list)
+        return scroller
+
+    def build_tools(self):
+        scroller, box = page_box()
+        self.tools_list = boxed_list()
+        box.append(section("Programs Wirewalker uses", self.tools_list))
+        btn = Gtk.Button(label="Install missing", halign=Gtk.Align.START)
+        btn.connect("clicked", lambda *_: self.install_tools())
+        box.append(btn)
+        return scroller
+
+    # ------------------------------------------------------------ navigation
+    def on_nav(self, _lb, r):
+        if r is None:
+            return
+        key, title, _ = self.pages[r.get_index()]
+        self.stack.set_visible_child_name(key)
+        self.title.set_title(title)
+        self.split.set_show_content(True)
+        {"history": self.refresh_history, "tools": self.check_tools, "ip": self.update_ip_page}.get(key, lambda: None)()
+
+    def goto(self, key):
+        idx = [p[0] for p in self.pages].index(key)
+        self.nav.select_row(self.nav.get_row_at_index(idx))
+
+    # ------------------------------------------------------------ helpers
+    def toast(self, text, undo=False):
+        t = Adw.Toast(title=GLib.markup_escape_text(text), timeout=6)
+        if undo:
+            t.set_button_label("Undo")
+            t.connect("button-clicked", lambda *_: self.undo())
+        self.toasts.add_toast(t)
+
+    @staticmethod
+    def last_message(msgs, fallback=""):
+        """Last ✓/✗ line from the engine, without the mark."""
+        for m in reversed(msgs):
+            if m.startswith(("✓", "✗")):
+                return m[1:].strip()
+        return msgs[-1] if msgs else fallback
+
+    def busy(self, text, seconds=0):
+        self.progress.set_visible(True)
+        self.progress.set_text(text)
+        self.progress.set_show_text(True)
+        self.progress.set_fraction(0.0)
+        start = time.monotonic()
+
+        def tick():
+            if not self.progress.get_visible():
+                return False
+            if seconds:
+                self.progress.set_fraction(min(1.0, (time.monotonic() - start) / seconds))
+            else:
+                self.progress.pulse()
+            return True
+
+        GLib.timeout_add(150, tick)
+        for b in (self.scan_btn, self.listen_btn, self.cable_btn):
+            b.set_sensitive(False)
+
+    def idle(self):
+        self.progress.set_visible(False)
+        for b in (self.scan_btn, self.listen_btn, self.cable_btn):
+            b.set_sensitive(True)
+
+    def port(self):
+        i = self.port_pick.get_selected()
+        if i == Gtk.INVALID_LIST_POSITION or not self.ports:
+            return None
+        return "ALL" if i >= len(self.ports) else self.ports[i][0]
+
+    def port_row(self):
+        p = self.port()
+        return next((r for r in self.ports if r[0] == p), None)
+
+    def forget_password(self):
+        self.password = None
+        self.served_sudo.clear()
+        self.toast("Password forgotten")
+
+    def show_about(self):
+        about = Adw.AboutDialog(application_name="Wirewalker", version=self.version, license_type=Gtk.License.MIT_X11,
+                                comments="Walks the cable and tells you what is on it.",
+                                website="https://github.com/4Narkis/wirewalker")
+        about.present(self)
+
+    # ------------------------------------------------------------ networks
+    def refresh_ports_tick(self):
+        self.refresh_ports()
+        return True
+
+    def refresh_ports(self):
+        def done(_ok, rows, _msgs):
+            rows = [r + [""] * (7 - len(r)) for r in rows]
+            if rows == self.ports:
+                return
+            keep = self.port()
+            self.ports = rows
+            labels = []
+            for name, kind, cable, ip, *_ in rows:
+                state = ip or ("no cable" if cable == "0" else "no IP")
+                labels.append(f"{name} · {KIND.get(kind, kind)} · {state}")
+            if len(rows) > 1:
+                labels.append("All networks")
+            self.port_model.splice(0, self.port_model.get_n_items(), labels)
+            names = [r[0] for r in rows]
+            if keep in names:
+                self.port_pick.set_selected(names.index(keep))
+            elif keep == "ALL" and len(rows) > 1:
+                self.port_pick.set_selected(len(rows))
+            else:   # prefer a free cable port with a cable in it
+                best = next((i for i, r in enumerate(rows) if r[4] == "1" and r[2] == "1"), 0)
+                self.port_pick.set_selected(best)
+            self.update_ip_page()
+
+        self.engine.run(["ports"], done)
+
+    def on_port_changed(self):
+        self.update_ip_page()
+
+    def update_ip_page(self):
+        r = self.port_row()
+        if r is None:
+            self.ip_info.set_text("Pick one network (not \"All networks\") at the top.")
+        elif r[4] != "1":
+            self.ip_info.set_text(f"{r[0]} is {KIND.get(r[1], r[1])}. Wirewalker never changes Wi-Fi, bridges "
+                                  "or cables inside a bridge. Pick a free cable port, or plug in a USB adapter.")
+        else:
+            how = ("NetworkManager profile \"Direct cable\" – stays until you go back to automatic."
+                   if r[6] == "1" else "temporary IP – gone after unplugging or a reboot.")
+            self.ip_info.set_text(f"{r[0]} now: {r[3] or 'no IP'}. Uses a {how}")
+
+    # ------------------------------------------------------------ find devices
+    def show_devices(self, heading):
+        clear(self.dev_list)
+        self.dev_heading.set_text(heading)
+        self.check_section.set_visible(False)
+        self.action_bar.set_revealed(False)
+        if not self.devices:
+            self.dev_stack.set_visible_child_name("empty")
+            return
+        for d in self.devices:
+            self.add_device_row(d)
+        self.dev_stack.set_visible_child_name("list")
+
+    def add_device_row(self, d):
+        kind, ip, mac, maker, extra, net, _src = d
+        if kind == "self":
+            maker = extra = ""
+        sub = " · ".join(x for x in (maker, extra, mac, net if self.port() == "ALL" else "") if x)
+        r = row(ip, sub)
+        r.set_activatable(kind != "self")
+        if kind == "self":
+            r.add_suffix(label("this computer", ("dim-label",)))
+        self.dev_list.append(r)
+
+    def scan(self):
+        p = self.port()
+        if p is None:
+            return
+        self.busy("Scanning…")
+
+        def done(ok, rows, msgs):
+            self.idle()
+            self.devices = [(r[0], r[1], r[2], r[3], r[4], r[5], "scan") for r in rows if len(r) >= 6]
+            others = sum(1 for d in self.devices if d[0] == "device")
+            self.show_devices(f"{others} device{'s' if others != 1 else ''} on the network")
+            if not ok:
+                self.toast(self.last_message(msgs, "Scan failed"))
+            elif not others:
+                self.toast("No other devices. Wrong network or another subnet? Try Listen.")
+
+        self.engine.run(["scan", "--port", p], done)
+
+    def listen(self):
+        if self.listening is not None:          # the button says "Stop" while listening
+            self.stop_listen()
+            return
+        p = self.port()
+        if p is None:
+            return
+        self.devices = []
+        self.show_devices("")
+        self.dev_heading.set_text("Listening… nobody heard yet")
+        self.dev_stack.set_visible_child_name("list")
+        self.busy("Listening 30 s – power-cycle the device now", seconds=31)
+        self.listen_btn.set_sensitive(True)
+        self.listen_btn.set_label("Stop")
+
+        def heard(r):
+            if len(r) < 6:
+                return
+            d = (r[0], r[1], r[2], r[3], r[4], r[5], "listen")
+            self.devices.append(d)
+            self.add_device_row(d)
+            n = len(self.devices)
+            self.dev_heading.set_text(f"Listening… {n} device{'s' if n != 1 else ''} heard")
+
+        def done(_ok, msgs):
+            stopped = self.listening is None or self.listen_stopped
+            self.listening = None
+            self.listen_stopped = False
+            self.listen_btn.set_label("Listen")
+            self.idle()
+            n = len(self.devices)
+            self.dev_heading.set_text(f"{n} device{'s' if n != 1 else ''} heard on the cable")
+            if not n:
+                self.dev_stack.set_visible_child_name("empty")
+                self.toast("Stopped" if stopped else self.last_message(msgs, "Nobody talked"))
+
+        self.listen_stopped = False
+        self.listening = self.engine.stream(["listen", "--port", p], heard, done)
+
+    def stop_listen(self):
+        if self.listening is not None:
+            self.listen_stopped = True
+            self.listening.send_signal(15)
+
+    def on_device_selected(self, _lb, r):
+        if r is None:
+            self.action_bar.set_revealed(False)
+            return
+        self.selected = self.devices[r.get_index()]
+        self.sel_label.set_text(self.selected[1])
+        self.action_bar.set_revealed(self.selected[0] != "self")
+
+    def check_selected(self):
+        if not self.selected:
+            return
+        ip = self.selected[1]
+        clear(self.check_group)
+        self.check_section.set_visible(True)
+        self.check_group.append(row(f"Checking {ip}…"))
+        self.busy(f"Checking {ip}…")
+
+        def done(_ok, rows, msgs):
+            self.idle()
+            clear(self.check_group)
+            for r in rows:
+                if r[0] == "ping":
+                    alive = r[1] != "0"
+                    self.check_group.append(row("Alive" if alive else "No answer to ping",
+                                                f"answered {r[1]}/3 pings" + (f", {r[2]} ms" if r[2:] and r[2] else "")
+                                                if alive else "some devices never answer ping"))
+                elif r[0] == "port":
+                    self.check_group.append(row(f"Port {r[1]} open", r[2] if len(r) > 2 else ""))
+                elif r[0] == "web":
+                    w = row("Web page", r[1])
+                    b = Gtk.Button(label="Open", valign=Gtk.Align.CENTER)
+                    b.connect("clicked", lambda _b, u=r[1]: self.open_uri(u))
+                    w.add_suffix(b)
+                    self.check_group.append(w)
+            if not any(r[0] == "port" for r in rows):
+                self.check_group.append(row("No common port open", self.last_message(msgs)))
+
+        self.engine.run(["check", ip], done)
+
+    def copy_selected(self):
+        if self.selected:
+            self.get_clipboard().set(self.selected[1])
+            self.toast(f"Copied {self.selected[1]}")
+
+    def open_selected(self):
+        if self.selected:
+            self.open_uri(f"http://{self.selected[1]}")
+
+    def open_uri(self, uri):
+        try:
+            Gio.AppInfo.launch_default_for_uri(uri, None)
+        except GLib.Error as e:
+            self.toast(f"Couldn't open {uri}: {e.message}")
+
+    def join_selected(self):
+        if self.selected:
+            self.change(["join", self.selected[1]])
+
+    # ------------------------------------------------------------ change IP
+    def changeable_port(self):
+        r = self.port_row()
+        if r is None or r[4] != "1":
+            self.toast("Pick a free cable port at the top first")
+            self.goto("ip")
+            return None
+        return r[0]
+
+    def change(self, args):
+        p = self.changeable_port()
+        if p is None:
+            return
+        self.busy("Changing IP…")
+
+        def done(ok, _rows, msgs):
+            self.idle()
+            text = self.last_message(msgs, "Done")
+            self.toast(text.split(". Back:")[0], undo=ok)
+            self.refresh_ports()
+            self.refresh_history()
+
+        self.engine.run([*args, "--port", p, "--yes"], done)
+
+    def set_ip(self, ip):
+        if ip:
+            self.change(["set", ip])
+
+    def dhcp(self):
+        self.change(["dhcp"])
+
+    def undo(self):
+        def done(_ok, _rows, msgs):
+            self.idle()
+            self.toast(self.last_message(msgs, "Nothing to undo"))
+            self.refresh_ports()
+            self.refresh_history()
+
+        self.busy("Undoing…")
+        self.engine.run(["undo", "--yes"], done)
+
+    def refresh_history(self):
+        def done(_ok, rows, _msgs):
+            clear(self.hist_list)
+            if not rows:
+                self.hist_list.append(row("No IP changes yet"))
+            for state, when, action, port in (r + [""] * (4 - len(r)) for r in rows):
+                r = row(action, f"{when} · {port}")
+                r.add_suffix(label("can be undone" if state == "undo" else "undone", ("dim-label",)))
+                self.hist_list.append(r)
+
+        self.engine.run(["history"], done)
+
+    # ------------------------------------------------------------ favourites
+    def refresh_favourites(self):
+        def done(_ok, rows, _msgs):
+            clear(self.fav_list)
+            clear(self.fav_manage)
+            self.favs = [r for r in rows if len(r) >= 3]
+            for num, ip, name in self.favs:
+                line = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_top=4, margin_bottom=4, margin_start=6)
+                line.append(label(name, ("body",)))
+                line.append(label(ip, ("caption", "dim-label", "monospace")))
+                line.set_tooltip_text(f"Set {ip}")
+                self.fav_list.append(line)
+                r = row(name, ip)
+                use = Gtk.Button(label="Use", valign=Gtk.Align.CENTER)
+                use.connect("clicked", lambda _b, x=ip: self.set_ip(x))
+                rm = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Remove")
+                rm.add_css_class("flat")
+                rm.connect("clicked", lambda _b, n=num, nm=name: self.remove_favourite(n, nm))
+                r.add_suffix(use)
+                r.add_suffix(rm)
+                self.fav_manage.append(r)
+            if not self.favs:
+                self.fav_list.append(label("None yet", ("dim-label",), xalign=0.0))
+                self.fav_manage.append(row("No favourites yet", "Set an IP, then save it here with a name"))
+
+        self.engine.run(["fav"], done)
+
+    def on_fav(self, _lb, r):
+        i = r.get_index()
+        if 0 <= i < len(getattr(self, "favs", [])):
+            self.set_ip(self.favs[i][1])
+
+    def save_favourite(self):
+        r = self.port_row()
+        name = self.fav_name.get_text().strip()
+        if not r or not r[3]:
+            self.toast("This network has no IP to save")
+            return
+        if not name:
+            self.toast("Enter a name first")
+            return
+
+        def done(ok, _rows, msgs):
+            self.toast(self.last_message(msgs))
+            if ok:
+                self.fav_name.set_text("")
+            self.refresh_favourites()
+
+        self.engine.run(["fav", "add", r[3], name], done)
+
+    def remove_favourite(self, num, name):
+        def done(_ok, _rows, msgs):
+            self.toast(f"Removed {name}" if _ok else self.last_message(msgs))
+            self.refresh_favourites()
+
+        self.engine.run(["fav", "del", num], done)
+
+    # ------------------------------------------------------------ cable
+    def cable(self):
+        r = self.port_row()
+        if r is None or r[5] != "1":
+            self.toast("Pick a cable port at the top (not Wi-Fi, not a bridge, not all networks)")
+            return
+        clear(self.cable_list)
+        self.cable_list.set_visible(True)
+        self.busy("Waiting for the switch to say its name (up to 65 s)…", seconds=66)
+
+        def done(_ok, rows, msgs):
+            self.idle()
+            clear(self.cable_list)
+            names = {"link": "Link", "speed": "Speed", "duplex": "Duplex"}
+            for x in rows:
+                if x[0] in names:
+                    self.cable_list.append(row(names[x[0]], x[1] if len(x) > 1 else ""))
+                elif x[0] == "hint":
+                    self.cable_list.append(row("Hint", x[1]))
+                elif x[0] == "neighbour" and len(x) > 2 and x[1] != "none":
+                    self.cable_list.append(row(x[1], x[2]))
+                elif x[0] == "neighbour":
+                    self.cable_list.append(row("No switch announced itself",
+                                               "Only managed switches with LLDP/CDP on do this"))
+            if not rows:
+                self.cable_list.append(row("Cable check failed", self.last_message(msgs)))
+
+        self.engine.run(["cable", "--port", r[0]], done)
+
+    # ------------------------------------------------------------ tools
+    def check_tools(self):
+        def done(_ok, rows, _msgs):
+            clear(self.tools_list)
+            missing = [r[0] for r in rows if len(r) >= 4 and r[1] == "0" and r[0] != "window"]
+            for prog, have, pkg, what in (r for r in rows if len(r) >= 4):
+                r = row(prog, what)
+                icon = Gtk.Image(icon_name="object-select-symbolic" if have == "1" else "dialog-warning-symbolic")
+                icon.add_css_class("success" if have == "1" else "warning")
+                r.add_prefix(icon)
+                r.add_suffix(label(pkg, ("dim-label", "monospace", "caption")))
+                self.tools_list.append(r)
+            if missing:
+                self.banner.set_title(f"Missing: {', '.join(missing)}")
+                self.banner.set_revealed(True)
+            else:
+                self.banner.set_revealed(False)
+
+        self.engine.run(["tools"], done)
+
+    def install_tools(self):
+        self.busy("Installing missing programs…")
+
+        def done(_ok, _rows, msgs):
+            self.idle()
+            self.toast(self.last_message(msgs, "Done"))
+            self.check_tools()
+
+        self.engine.run(["setup", "--yes"], done)
+
+
+class App(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.NON_UNIQUE)
+        self.connect("activate", self.on_activate)
+
+    def on_activate(self, app):
+        win = Window(app)
+        win.version = os.popen(f'"{ENGINE}" --version 2>/dev/null').read().strip().replace("wirewalker ", "") or "?"
+        win.present()
+        if "--scan" in sys.argv:                 # wirewalker gui --scan: scan right away
+            GLib.timeout_add(800, lambda: win.scan() and False)
+        for key in ("ip", "cable", "history", "tools"):
+            if f"--{key}" in sys.argv:            # wirewalker gui --tools etc.: open that page
+                GLib.idle_add(lambda k=key: win.goto(k) and False)
+
+
+if __name__ == "__main__":
+    sys.exit(App().run([sys.argv[0]]))

@@ -1,0 +1,42 @@
+# Makes a download on the GitHub "Releases" page when a version tag (v0.3.0 …) is pushed.
+#   wirewalker.tar.gz          always the newest → fixed link for the one-line install
+#   wirewalker-VERSION.tar.gz  the same, with the version in the name
+#   SHA256SUMS                 to check the download
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: the tag must match VERSION in the script
+        run: |
+          v=$(grep -m1 '^VERSION=' wirewalker | cut -d'"' -f2)
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "::error::tag is $GITHUB_REF_NAME but the script says $v"; exit 1; }
+      - name: build the download
+        run: |
+          mkdir -p dist/wirewalker
+          cp wirewalker wirewalker-gui install.sh wirewalker.desktop README.md LICENSE dist/wirewalker/
+          tar -C dist -czf dist/wirewalker.tar.gz wirewalker
+          cp dist/wirewalker.tar.gz "dist/wirewalker-${GITHUB_REF_NAME#v}.tar.gz"
+          (cd dist && sha256sum wirewalker*.tar.gz > SHA256SUMS)
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'NOTES'
+          ## Install
+          ```
+          cd /tmp && curl -fsSL https://github.com/4Narkis/wirewalker/releases/latest/download/wirewalker.tar.gz | tar xz && ./wirewalker/install.sh
+          ```
+          Or download `wirewalker.tar.gz` below, unpack it and run `./install.sh`.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" dist/wirewalker.tar.gz dist/wirewalker-*.tar.gz dist/SHA256SUMS \
+            --title "Wirewalker ${GITHUB_REF_NAME#v}" --notes-file notes.md --generate-notes
