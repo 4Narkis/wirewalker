@@ -7,6 +7,7 @@ Read this first, then `README.md`. This file wins over general habits.
 |---|---|
 | `wirewalker` | **The engine** (Bash). Every job lives here. `--plain` = tab-separated data on stdout, messages on stderr, never asks. |
 | `wirewalker-gui` | The window (Python, GTK4 + libadwaita ≥ 1.5). Only a face: runs `wirewalker --plain …`. Never does network work itself. |
+| `guides.json` | Every text of the window's start screen and guides, English + German, and the guide tiles (id, icon, keywords). Installed to `~/.local/share/wirewalker/`. A new guide = a tile here + a `guide_<id>(run)` function in `wirewalker-gui`. |
 | `wirewalker-printers` | Printer search (Python, standard library only). Called by the engine (`wirewalker printers`). |
 | `install.sh` | Copies the three programs to `~/.local/bin` + app launcher entry, then `wirewalker setup --gui`. |
 | `tests/run.sh` | All tests, one command (`sudo bash tests/run.sh`). `tests/gui-smoke.sh` opens every window page on a virtual screen. `tests/fake-printer.py` pretends to be printers. |
@@ -19,7 +20,9 @@ Read this first, then `README.md`. This file wins over general habits.
 - **Never touch** Wi-Fi, bridges, cables inside a bridge, or the default route. Internet must keep working.
 - **Ask before scanning a network the user typed** (could be a customer network). Own networks are fine.
 - **No customer data in the repo** (favourites, scans, site names).
-- Texts: short, plain English (the author has dyslexia). Messages start with ✓ or ✗ and say what to do next.
+- Texts: short, plain words (the author has dyslexia). Messages start with ✓ or ✗ and say what to do next.
+- Window texts only via `T("key")` with the key in `guides.json`, always English **and** German (the test checks it). The engine's messages are still English only.
+- A guide never assumes: if there is a choice (which connection, which network), it asks. Every step ends with ✓ / ✗ / ! / i, and a ✗ always comes with "What you can do".
 - Standard library only in Python. No downloads at runtime.
 - New program needed → add it to `TOOLS` in `wirewalker` with the package name per distro; the distro test checks it.
 - One feature per pull request. Version bump in `wirewalker` (`VERSION=`) + `CHANGELOG.md`.
@@ -35,3 +38,5 @@ Read this first, then `README.md`. This file wins over general habits.
 | 05.12.2026 | No AI attribution lines in commits or pull requests | Author's wish |
 | 17.12.2026 | Printer search via port knocking (631/9100/515) + IPP questions, not mDNS only | Office: printer in 192.168.1.0/24, laptop in 192.168.2.0/24 → invisible to the printer dialog |
 | 17.12.2026 | Add button in the window + copy line; only typed networks are remembered (recent) | Author's answers 17.12. |
+| 17.12.2026 | Wirewalker = a guide: start screen "What do you want to do?" + search + step-by-step guides, tools under "All tools" | "Walks you through it" – usable by any office person, not only experts; Wireshark stays for deep analysis |
+| 17.12.2026 | German + English first, more languages later; start screen opens first | Author's answers 17.12. |

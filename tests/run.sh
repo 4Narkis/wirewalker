@@ -156,6 +156,57 @@ else
   echo "  skip  fake printers need root and a free 127.0.0.2:631"
 fi
 
+echo "Guides and texts (guides.json)"
+out=$(python3 - "$HERE" <<'PY'
+import json, re, sys
+here = sys.argv[1]
+d = json.load(open(f"{here}/guides.json", encoding="utf-8"))
+gui = open(f"{here}/wirewalker-gui", encoding="utf-8").read()
+problems = []
+for key, text in d["ui"].items():
+    for lang in ("en", "de"):
+        if not text.get(lang):
+            problems.append(f"text {key} has no {lang}")
+    if set(re.findall(r"{(\w+)}", text.get("en", ""))) != set(re.findall(r"{(\w+)}", text.get("de", ""))):
+        problems.append(f"text {key}: en and de use different {{parts}}")
+for key in sorted(set(re.findall(r'\bT\("([a-z0-9_.-]+)"', gui))):
+    if key not in d["ui"]:
+        problems.append(f"wirewalker-gui uses T('{key}') but guides.json has no such text")
+for g in d["guides"]:
+    for field in ("title", "sub", "keywords"):
+        for lang in ("en", "de"):
+            if not g.get(field, {}).get(lang):
+                problems.append(f"guide {g.get('id')}: {field} has no {lang}")
+    if f"def guide_{g['id']}(" not in gui:
+        problems.append(f"guide {g['id']} has no guide_{g['id']} function in wirewalker-gui")
+print("\n".join(problems) or "ok")
+PY
+)
+same "guides.json: every text in en + de, every key used exists, every guide has its function" "$out" "ok"
+if python3 -c 'import gi; gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1"); from gi.repository import Adw' 2>/dev/null; then
+  out=$(python3 - "$HERE" <<'PY'
+import importlib.machinery as m, importlib.util as u, sys
+loader = m.SourceFileLoader("wg", sys.argv[1] + "/wirewalker-gui")
+wg = u.module_from_spec(u.spec_from_loader("wg", loader)); loader.exec_module(wg)
+def hits(q): return ",".join(g["id"] for g in wg.GUIDES["guides"] if wg.Window.guide_matches(g, q))
+print(hits("drucker"), hits("printer"), hits("kabel langsam"), hits("SPS"), hits("rückgängig"), hits("xyzzy") or "none", sep="|")
+PY
+)
+  same "search finds guides in German and English" "$out" "printer,undo|printer,undo|cable|find,connect|undo|none"
+  out=$(XDG_CONFIG_HOME="$HOME/lang" python3 - "$HERE" <<'PY'
+import importlib.machinery as m, importlib.util as u, os, sys
+loader = m.SourceFileLoader("wg", sys.argv[1] + "/wirewalker-gui")
+wg = u.module_from_spec(u.spec_from_loader("wg", loader)); loader.exec_module(wg)
+wg.save_language("de")
+os.environ.pop("WIREWALKER_LANG", None)
+print(wg._language(), open(wg.SETTINGS).read().strip().splitlines()[-1])
+PY
+)
+  same "language choice is saved and read back" "$out" "de language=de"
+else
+  echo "  skip  window packages (GTK4/libadwaita) not installed"
+fi
+
 echo "Undo (fake port wwtest0)"
 if [ "$(id -u)" = 0 ] && { ip link add wwtest0 type dummy 2>/dev/null || ip link add wwtest0 type veth peer name wwtest1 2>/dev/null; }; then
   export WIREWALKER_PORTS=wwtest0 ASSUME_YES=1

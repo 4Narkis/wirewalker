@@ -6,6 +6,14 @@
 
 Made by an electrician for site work: PLCs, KNX/IP interfaces, ASi gateways, building automation, cameras, anything with an Ethernet port. A window that looks like the rest of your desktop, and the same functions as a plain numbered menu in the terminal. No cloud, no account.
 
+**Wirewalker walks you through it.** Open it, type or click what you want to do – "find a printer", "is my cable OK?", "connect to a device" – and it checks step by step, says in plain words what it found, and what you can do next. In English and German (Deutsch). Wireshark shows you everything; Wirewalker answers your question.
+
+![Start screen: What do you want to do? – search and tasks](docs/start.png)
+
+![A guide: Is my cable OK? – each step checked, with the switch name and port](docs/guide-cable.png)
+
+For people who know what they want, **All tools** on the left has every function directly:
+
 ![Wirewalker window: devices on the cable and a device check](docs/window.png)
 
 It follows your system's light or dark style.
@@ -15,7 +23,7 @@ It follows your system's light or dark style.
 <details><summary>Terminal menu (<code>wirewalker</code>)</summary>
 
 ```text
-wirewalker 0.4.0
+wirewalker 0.5.0
   · enx00e04c680123 (USB adapter, cable plugged in) · now: 192.168.10.199/24
  FIND
   1  Scan: who is on this network? (IP + maker + name)
@@ -36,6 +44,18 @@ wirewalker 0.4.0
 ```
 
 </details>
+
+## Guides (start screen)
+
+| Guide | What it does for you |
+|---|---|
+| **Find a device** | Picks the right connection, scans, and if nothing answers listens for devices with an unknown address. Click a device to connect. |
+| **Connect to a device** | Same network? If not, gives your computer an address next to the device (undo-able). Checks it answers and opens its web page. |
+| **Find a printer** | Your network or another one (asks first). Shows model, place, toner – Add with one click. |
+| **Is my cable OK?** | Link, speed (explains 10/100 Mbit), switch name and port. |
+| **Undo my last change** | Shows the last change and puts it back. |
+
+Every guide has **Copy for IT**: the result as text, ready for an e-mail or chat. Search understands German and English words ("drucker", "kabel langsam", "SPS"). Language: menu → Deutsch / English.
 
 ## What it does
 
