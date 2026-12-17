@@ -9,7 +9,9 @@
 #   wirewalker dhcp         back to automatic
 #   wirewalker check IP     device check: alive? open ports? web page?
 #   wirewalker cable        cable check: link, speed, which switch and port
-#   wirewalker undo         undo the last IP change (step by step, as far back as you like)
+#   wirewalker printers [NET]  find printers, also silent ones and ones in other networks (NET = 192.168.1.0/24)
+#   wirewalker printer-add ADDRESS NAME   add a found printer (driverless); undo removes it again
+#   wirewalker undo         undo the last change – IP or added printer (step by step, as far back as you like)
 #   wirewalker fav          list favourites
 #   wirewalker fav add      save an IP as a favourite
 #   wirewalker tools        which programs wirewalker uses, and which are installed
@@ -33,7 +35,7 @@
 # HOW THIS IS BUILT: settings, the tool list, small helpers, one function per job, the command list at the bottom.
 
 set -u
-VERSION="0.3.0"
+VERSION="0.4.0"
 
 # ------------------------------------------------------------------ settings
 PROFILE="Direct cable"                                   # NetworkManager profile name
@@ -55,13 +57,19 @@ arp-scan|scan: who is on this network|arp-scan|arp-scan|arp-scan|arp-scan
 tcpdump|listen + cable check (which switch port)|tcpdump|tcpdump|tcpdump|tcpdump
 nmap|device check: open ports, web page|nmap|nmap|nmap|nmap
 ethtool|cable check: link and speed|ethtool|ethtool|ethtool|ethtool
-avahi-resolve|device names in the scan (needs avahi-daemon running)|avahi|avahi-utils|avahi-tools|avahi-utils"
+avahi-resolve|device names in the scan (needs avahi-daemon running)|avahi|avahi-utils|avahi-tools|avahi-utils
+python3|find printers (asks each printer about itself)|python|python3|python3|python3
+lpadmin|add a found printer (CUPS)|cups|cups-client|cups|cups-client"
 
 # packages for the window (wirewalker gui): Python + GTK4 + libadwaita.  family|packages
 GUI_PKGS="arch|python python-gobject gtk4 libadwaita
 debian|python3 python3-gi gir1.2-gtk-4.0 gir1.2-adw-1
 fedora|python3 python3-gobject gtk4 libadwaita
 suse|python3 python3-gobject typelib-1_0-Gtk-4_0 typelib-1_0-Adw-1"
+
+RECENT_NETS="${XDG_CONFIG_HOME:-$HOME/.config}/wirewalker/printer-networks"   # networks you typed for the printer search, newest first
+RECENT_MAX=8                                             # how many typed networks are remembered
+PRINTER_MIN_PREFIX=22                                    # own networks bigger than /22 are not searched whole (gentle) → type a part
 
 PLAIN=0          # 1 = machine mode for the window (--plain)
 WANT_PORT=""     # --port NAME
@@ -404,8 +412,9 @@ do_undo() {
   file=$(latest_undo) || { good "nothing to undo"; return 0; }
   local -A s=()
   while IFS='=' read -r k v; do s[$k]=$v; done <"$file"
-  echo "Last change: ${s[when]} – ${s[action]} on ${s[port]}"
+  msg "Last change: ${s[when]} – ${s[action]}$([ "${s[mode]}" = printer ] || echo " on ${s[port]}")"
   case "${s[mode]}" in
+    printer) tell "Back to: printer \"${s[name]}\" removed again" ;;
     ip) tell "Back to: ${s[addrs]:-no IP}" ;;
     nm) if [ "${s[existed]}" = 1 ]; then tell "Back to: profile \"$PROFILE\" as before (${s[addrs]:-automatic}), connection: ${s[active]:-none}"
         else tell "Back to: remove profile \"$PROFILE\" (wirewalker made it), connection: ${s[active]:-none}"; fi ;;
@@ -413,6 +422,12 @@ do_undo() {
   yes "Undo it?" || return 0
   PORT=${s[port]}
   local a ok=1
+  if [ "${s[mode]}" = printer ]; then
+    mv "$file" "${file%.undo}.done"
+    if run_root "$(find_tool lpadmin || echo lpadmin)" -x "${s[name]}"; then good "undone – printer ${s[name]} removed"; return 0; fi
+    problem "could not remove printer ${s[name]} – check in your printer settings"
+    return 1
+  fi
   case "${s[mode]}" in
     ip)
       run_root ip -4 addr flush dev "$PORT" || ok=0
@@ -757,6 +772,94 @@ start_gui() {
   WIREWALKER_ENGINE="$me" exec python3 "$gui" "$@"
 }
 
+# ------------------------------------------------------------------ printers
+# The search itself is wirewalker-printers (Python, standard library): knocks on 631/9100/515, which – unlike
+# ARP and mDNS – also works through routers, then asks each IPP printer about itself.
+# office 17.12.2026: printer in 192.168.1.0/24, laptop in 192.168.2.0/24 → invisible in the printer dialog.
+
+valid_net() {   # valid_net 192.168.1.0/24 (also 192.168.1.5/24 – the network is meant)
+  [[ "$1" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$ ]] && valid_ip "${1%/*}/24" && [ "${1#*/}" -ge 8 ] && [ "${1#*/}" -le 32 ]
+}
+
+remember_net() {   # newest first, no doubles, at most RECENT_MAX
+  mkdir -p "${RECENT_NETS%/*}"
+  { echo "$1"; [ -f "$RECENT_NETS" ] && grep -vxF "$1" "$RECENT_NETS"; } | head -n "$RECENT_MAX" >"$RECENT_NETS.new"
+  mv "$RECENT_NETS.new" "$RECENT_NETS"
+}
+
+# do_printers [NETWORK…] – your own networks + the ones you type (asks first: could be a customer network)
+do_printers() {
+  if [ "${1:-}" = recent ]; then [ -f "$RECENT_NETS" ] && cat "$RECENT_NETS"; return 0; fi
+  need python3
+  local helper n ipnow nets=() t
+  helper="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/wirewalker-printers"
+  [ -r "$helper" ] || { problem "wirewalker-printers not found next to wirewalker – reinstall with ./install.sh"; exit 1; }
+  for n in $(look_ports); do
+    PORT=$n; ipnow=$(current_ip)
+    [ -n "$ipnow" ] || continue
+    if [ "${ipnow#*/}" -lt "$PRINTER_MIN_PREFIX" ]; then
+      tell "Your network $ipnow ($n) is big – not searched whole. Type a part, e.g. ${ipnow%.*.*}.$(cut -d. -f3 <<<"${ipnow%/*}").0/24"
+    else
+      nets+=("$ipnow")
+    fi
+  done
+  for t in "$@"; do
+    valid_net "$t" || { problem "not a network: $t (example: 192.168.1.0/24)"; exit 1; }
+    [ "${t#*/}" -ge "$PRINTER_MIN_PREFIX" ] || { problem "$t is too big – max /$PRINTER_MIN_PREFIX (1024 addresses). Scan it in parts."; exit 1; }
+    yes "Search $t for printers? Only search networks you are allowed to – on a customer network, ask first." ||
+      { problem "not searched: $t"; exit 1; }
+    remember_net "$t"
+    nets+=("$t")
+  done
+  [ ${#nets[@]} -gt 0 ] || { problem "no network to search – no IP here. Type one: wirewalker printers 192.168.1.0/24"; exit 1; }
+  msg "${B}Looking for printers in: ${nets[*]}${N}"
+  tell "Knocks on the printer ports (631, 9100, 515) of every address and asks each printer about itself."
+  if [ "$PLAIN" = 1 ]; then python3 "$helper" --plain "${nets[@]}"; return; fi
+  local rows i=0 f ip ports model name loc colour state uri ann toner queue
+  rows=$(python3 "$helper" --plain "${nets[@]}") || exit 1
+  [ -n "$rows" ] || { problem "no printer found"; tell "Printer on? Other network? Type it: wirewalker printers 192.168.1.0/24"; return 0; }
+  echo
+  # tabs → \x1f: bash's read joins tabs in a row (empty fields would slide into the next column)
+  while IFS=$'\x1f' read -r f ip ports model name loc colour state uri ann toner _ queue; do
+    i=$((i + 1))
+    printf '%s%2d  %-15s %s%s\n' "$B" "$i" "$ip" "${model:-model unknown}" "$N"
+    printf '    %s\n' "$(printf '%s · ' "$ports" ${state:+"$state"} ${colour:+"colour: $colour"} | sed 's/ · $//')"
+    [ -n "$name$loc" ] && printf '    %s\n' "$(printf '%s · ' ${name:+"$name"} ${loc:+"$loc"} | sed 's/ · $//')"
+    [ -n "$toner" ] && printf '    toner: %s\n' "$(tr ';' '\n' <<<"$toner" | awk -F: '{v = $2 ~ /^[0-9]+$/ ? $2 " %" : ($2 == "some" ? "some left" : "unknown"); printf "%s%s %s", (NR > 1 ? "  " : ""), $1, v}')"
+    printf '    announces itself: %s\n' "$([ "$ann" = yes ] && echo yes || echo 'no – the printer dialog will not show it')"
+    if [ -n "$uri" ]; then printf '    add: wirewalker printer-add %s %s\n' "$uri" "$queue"
+    else printf '    add: needs the maker'"'"'s driver – model unknown (only %s)\n' "$ports"; fi
+  done <<<"${rows//$'\t'/$'\x1f'}"
+  echo
+  good "$i printer(s) found"
+  [ -t 0 ] || return 0
+  local pick
+  read -r -p "→ add one? number (Enter = no): " pick
+  [ -n "$pick" ] || return 0
+  IFS=$'\x1f' read -r f ip ports model name loc colour state uri ann toner _ queue <<<"$(sed -n "${pick}p" <<<"${rows//$'\t'/$'\x1f'}")"
+  [ -n "${uri:-}" ] || { problem "can't add that one automatically (no IPP – needs the maker's driver)"; return 0; }
+  do_printer_add "$uri" "$queue"
+}
+
+# do_printer_add ADDRESS NAME – driverless (IPP Everywhere) via CUPS; saves an undo file afterwards
+do_printer_add() {
+  local uri=${1:-} name=${2:-} out lp
+  [[ "$uri" =~ ^ipps?://[0-9.]+(:[0-9]+)?/ ]] || { problem "not a printer address: '$uri' (example: ipp://192.168.1.140/ipp/print)"; exit 1; }
+  [[ "$name" =~ ^[A-Za-z0-9_-]{1,127}$ ]] || { problem "name: letters, digits, _ and - only (example: Kyocera_Office_140)"; exit 1; }
+  need lpadmin
+  lp=$(find_tool lpadmin)
+  if command -v lpstat >/dev/null && lpstat -p "$name" >/dev/null 2>&1; then problem "a printer called $name already exists"; exit 1; fi
+  if ! out=$(run_root "$lp" -p "$name" -E -v "$uri" -m everywhere 2>&1); then
+    problem "could not add $name: ${out:-no answer from CUPS}"
+    tell "Is CUPS running? (systemctl status cups). If it says 'everywhere': the printer can't print without the maker's driver."
+    return 1
+  fi
+  mkdir -p "$UNDODIR"
+  printf 'when=%s\nport=printer\naction=add printer %s\nmode=printer\nname=%s\n' "$(date '+%F %H:%M')" "$name" "$name" \
+    >"$UNDODIR/$(date +%Y%m%d-%H%M%S-%N)-printer.undo"
+  good "printer $name added. Print a test page from your printer settings. Undo: wirewalker undo"
+}
+
 # ------------------------------------------------------------------ favourites
 
 fav_list() {   # numbered list; returns 1 when empty. --plain: number<TAB>IP/prefix<TAB>name
@@ -829,6 +932,7 @@ menu() {
     printf '%s FIND%s\n' "$D" "$N"
     tell "1  Scan: who is on this network? (IP + maker + name)"
     tell "2  Listen: find devices with an UNKNOWN IP (30 s)"
+    tell "p  Printers: find printers, also silent ones and in other networks"
     printf '%s CONNECT%s\n' "$D" "$N"
     tell "3  Set IP from favourites"
     tell "4  Set IP by hand"
@@ -851,10 +955,12 @@ menu() {
       6) (fav_add) ;;
       7) (do_check) ;;
       8) (do_cable) ;;
+      p | P) read -r -p "→ other network too? e.g. 192.168.1.0/24 (Enter = only yours$([ -s "$RECENT_NETS" ] && echo ", recent: $(head -3 "$RECENT_NETS" | paste -sd' ')")): " a
+             if [ -n "$a" ]; then (do_printers "$a"); else (do_printers); fi ;;
       u | U) (do_undo) ;;
       t | T) (do_tools; echo; yes "Install missing ones now?" && do_setup) ;;
       q | Q | "") return ;;
-      *) problem "1–8, u, t or q" ;;
+      *) problem "1–8, p, u, t or q" ;;
     esac
   done
 }
@@ -883,6 +989,8 @@ main() {
     dhcp | off)      set_dhcp ;;
     check)           do_check "${2:-}" ;;
     cable)           do_cable ;;
+    printers)        shift; do_printers "$@" ;;
+    printer-add)     do_printer_add "${2:-}" "${3:-}" ;;
     undo)            do_undo ;;
     fav)             case "${2:-}" in add) shift 2; fav_add "$@" ;; del) fav_del "${3:-}" ;; *) fav_list ;; esac ;;
     tools)           do_tools "${2:-}" ;;
@@ -892,8 +1000,8 @@ main() {
     history)         do_history ;;
     gui)             shift; start_gui "$@" ;;
     -v | --version)  echo "wirewalker $VERSION" ;;
-    -h | --help | help) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//' ;;
-    *)               problem "unknown: $1"; sed -n '5,20p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+    -h | --help | help) sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *)               problem "unknown: $1"; sed -n '5,22p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
   esac
 }
 

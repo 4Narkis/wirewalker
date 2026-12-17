@@ -17,7 +17,7 @@ jobs:
       - name: shellcheck + pyflakes
         run: |
           shellcheck wirewalker install.sh tests/run.sh tests/gui-smoke.sh
-          sudo apt-get install -y -qq pyflakes3 >/dev/null && pyflakes3 wirewalker-gui
+          sudo apt-get install -y -qq pyflakes3 >/dev/null && pyflakes3 wirewalker-gui wirewalker-printers tests/fake-printer.py
       - name: install all tools + the window's packages with wirewalker itself
         run: sudo ./wirewalker setup --gui --yes
       - name: tests

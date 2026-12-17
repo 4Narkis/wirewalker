@@ -10,14 +10,17 @@ Made by an electrician for site work: PLCs, KNX/IP interfaces, ASi gateways, bui
 
 It follows your system's light or dark style.
 
+![Printers page: printers found in another network, with toner levels and Add](docs/window-printers.png)
+
 <details><summary>Terminal menu (<code>wirewalker</code>)</summary>
 
 ```text
-wirewalker 0.3.0
+wirewalker 0.4.0
   · enx00e04c680123 (USB adapter, cable plugged in) · now: 192.168.10.199/24
  FIND
   1  Scan: who is on this network? (IP + maker + name)
   2  Listen: find devices with an UNKNOWN IP (30 s)
+  p  Printers: find printers, also silent ones and in other networks
  CONNECT
   3  Set IP from favourites
   4  Set IP by hand
@@ -44,6 +47,7 @@ wirewalker 0.3.0
 | **Device check** | Ping, then 11 common ports (web, SSH, Siemens S7, Modbus TCP, OPC UA, MQTT, EtherNet/IP …), gently. Shows the web page link. |
 | **Cable check** | Link yes/no, speed, duplex (with hints like "10 Mbit/s = often a damaged cable"). Then waits for a managed switch to say its **name and port number** (LLDP/CDP). |
 | **Undo** | Every IP change saves the old state first. `wirewalker undo` puts it back – step by step, as far back as you like. |
+| **Printers** | Finds printers the printer dialog doesn't show – silent ones and ones in **other networks** (other floor, other office). Shows model, location, state and **toner/ink levels**, and adds a printer with one click (driverless, undo removes it). A network you type is asked about first and remembered under "Recent". |
 | **Join its subnet** | Found a device in another subnet? One click gives your computer a free IP next to it (device .10 → you .199). |
 | **Safe** | Refuses an IP that another device already uses. Never touches Wi-Fi, so your internet keeps working. Never sets a gateway. Never touches bridges. |
 
@@ -90,6 +94,8 @@ Every pull request is tested automatically in clean containers: **Arch, Debian, 
 | `nmap` | device check: open ports | nmap (all) |
 | `ethtool` | cable check: link and speed | ethtool (all) |
 | `avahi-resolve` | device names in the scan | avahi · avahi-utils · avahi-tools · avahi-utils |
+| `python3` | printer search | python · python3 · python3 · python3 |
+| `lpadmin` | add a found printer (CUPS) | cups · cups-client · cups · cups-client |
 | window | `wirewalker gui` | python-gobject gtk4 libadwaita · python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 · python3-gobject gtk4 libadwaita · python3-gobject typelib-1_0-Gtk-4_0 typelib-1_0-Adw-1 |
 
 `wirewalker tools` shows the same list with ✓/✗ for your computer. `wirewalker setup` installs the missing ones.
@@ -107,6 +113,8 @@ Every pull request is tested automatically in clean containers: **Arch, Debian, 
 | `wirewalker dhcp` | back to automatic |
 | `wirewalker check 192.168.0.10` | device check |
 | `wirewalker cable` | cable check |
+| `wirewalker printers [192.168.1.0/24]` | find printers (your networks + the one you type) |
+| `wirewalker printer-add ADDRESS NAME` | add a found printer (undo removes it) |
 | `wirewalker join 192.168.0.10` | free IP next to that device (.199) |
 | `wirewalker undo` · `wirewalker history` | undo the last change · list of changes |
 | `wirewalker fav` · `wirewalker fav add` | list · add favourites |
@@ -115,6 +123,8 @@ Every pull request is tested automatically in clean containers: **Arch, Debian, 
 For scripts: `--plain` gives tab-separated data and never asks, `--port NAME`, `--yes`. The window uses exactly this.
 
 ## How it works
+
+- **Printers**: knocks on the printer ports 631 (IPP), 9100 and 515 of every address – unlike the printer dialog (mDNS) this also works through routers. Then asks each IPP printer about itself and uses **its own** print address. Adding uses CUPS driverless printing (`lpadmin … -m everywhere`); printers that only have port 9100 need the maker's driver.
 
 - **NetworkManager** (most laptops): uses one profile, "Direct cable", without a gateway. Address conflict detection is on, so a taken IP is refused.
 - **No NetworkManager on that port**: sets a temporary address with `ip`, gone after unplugging or a reboot.

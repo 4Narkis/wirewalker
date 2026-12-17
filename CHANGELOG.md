@@ -1,0 +1,22 @@
+# Changelog
+
+Version rule: 0.ROUND.FIX – a new round of features raises the middle number, fixes the last one. 1.0 after real-site proof.
+
+## 0.4.0 – find printers (17.12.2026)
+- **Printers** (window page, menu `p`, `wirewalker printers [NETWORK]`): finds printers that the printer dialog doesn't show – silent ones and ones in other networks. Knocks on 631/9100/515 (works through routers, unlike ARP/mDNS), then asks each IPP printer: model, name, location, colour, state, **toner/ink levels**, its own print address (hostname replaced by the IP).
+- Own networks are searched by default; a typed network asks first ("customer network? ask first") and is remembered in a **recent** list (`~/.config/wirewalker/printer-networks`, max 8).
+- **Add** a printer driverless (`lpadmin … -m everywhere`), with a name you can change. `wirewalker undo` removes it again. Copy line for adding by hand.
+- New helper `wirewalker-printers` (Python, standard library only). New tools: `python3`, `lpadmin` (CUPS).
+- Tests: fake IPP printer (`tests/fake-printer.py`), 83 tests.
+
+## 0.3.0 – the window (05.12.2026)
+- `wirewalker gui`: GTK4 + libadwaita window (Devices, Fixed IP, Cable check, History, Tools), undo bar, password asked by the window (no polkit agent needed).
+- Listen shows devices live + Stop. Installer sets up tools and window in one go. Release downloads + one-line install.
+- Fixes: scan exited 1 when devices were found; set reported success when NetworkManager refused the IP.
+
+## 0.2.0 – tools, undo, checks (03.12.2026)
+- All tools in one go per distro, tools page, undo for every IP change, device check (ping + ports), cable check (link, speed, switch name/port via LLDP/CDP), random MACs labelled, names column.
+- Automatic test on Arch, Debian, Ubuntu, Fedora, openSUSE Tumbleweed and Leap 16.
+
+## 0.1.x – first versions (01.–03.12.2026)
+- Scan, listen, fixed IP, favourites (renamed from "netz"). Scan/listen on any network incl. bridges.
