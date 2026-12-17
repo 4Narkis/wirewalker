@@ -1,0 +1,37 @@
+# AGENTS.md – rules for anyone (person or AI) changing Wirewalker
+
+Read this first, then `README.md`. This file wins over general habits.
+
+## What is where
+| File | Job |
+|---|---|
+| `wirewalker` | **The engine** (Bash). Every job lives here. `--plain` = tab-separated data on stdout, messages on stderr, never asks. |
+| `wirewalker-gui` | The window (Python, GTK4 + libadwaita ≥ 1.5). Only a face: runs `wirewalker --plain …`. Never does network work itself. |
+| `wirewalker-printers` | Printer search (Python, standard library only). Called by the engine (`wirewalker printers`). |
+| `install.sh` | Copies the three programs to `~/.local/bin` + app launcher entry, then `wirewalker setup --gui`. |
+| `tests/run.sh` | All tests, one command (`sudo bash tests/run.sh`). `tests/gui-smoke.sh` opens every window page on a virtual screen. `tests/fake-printer.py` pretends to be printers. |
+| `.github/workflows/test.yml` | Runs on every pull request: shellcheck, pyflakes, tests, window test, 6 distros in clean containers. |
+| `.github/workflows/release.yml` | A tag `vX.Y.Z` (must match `VERSION` in `wirewalker`) builds the downloads on the Releases page. |
+| `CHANGELOG.md` | One entry per version. |
+
+## Rules
+- **Every change can be undone.** IP changes and added printers write an undo file first (`~/.local/state/wirewalker/undo/`). Nothing is deleted: undone files become `.done`.
+- **Never touch** Wi-Fi, bridges, cables inside a bridge, or the default route. Internet must keep working.
+- **Ask before scanning a network the user typed** (could be a customer network). Own networks are fine.
+- **No customer data in the repo** (favourites, scans, site names).
+- Texts: short, plain English (the author has dyslexia). Messages start with ✓ or ✗ and say what to do next.
+- Standard library only in Python. No downloads at runtime.
+- New program needed → add it to `TOOLS` in `wirewalker` with the package name per distro; the distro test checks it.
+- One feature per pull request. Version bump in `wirewalker` (`VERSION=`) + `CHANGELOG.md`.
+
+## Decision log
+| Date | Decision | Why |
+|---|---|---|
+| 03.12.2026 | `main` only via pull request with 7 green checks (GitHub ruleset "protect main") | Nothing untested reaches users |
+| 03.12.2026 | No lldpd / mtr; tcpdump reads LLDP/CDP | No background service to start and undo |
+| 03.12.2026 | No automatic 60 s IP revert | Only the free cable port changes – you can't lock yourself out; a timer would bite while working |
+| 05.12.2026 | Window = GTK4 + libadwaita, system look only, no custom colours/effects | "Modern, but not AI-looking" |
+| 05.12.2026 | Window asks for the sudo password itself (`sudo -A`), keeps it in memory ≤ 10 min | Omarchy runs no polkit agent → pkexec doesn't work |
+| 05.12.2026 | No AI attribution lines in commits or pull requests | Author's wish |
+| 17.12.2026 | Printer search via port knocking (631/9100/515) + IPP questions, not mDNS only | Office: printer in 192.168.1.0/24, laptop in 192.168.2.0/24 → invisible to the printer dialog |
+| 17.12.2026 | Add button in the window + copy line; only typed networks are remembered (recent) | Author's answers 17.12. |

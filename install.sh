@@ -8,7 +8,7 @@ BIN="$HOME/.local/bin"
 APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 
 if [ "${1:-}" = --uninstall ]; then
-  rm -f "$BIN/wirewalker" "$BIN/wirewalker-gui" "$APPS/wirewalker.desktop"
+  rm -f "$BIN/wirewalker" "$BIN/wirewalker-gui" "$BIN/wirewalker-printers" "$APPS/wirewalker.desktop"
   echo "wirewalker removed. Favourites (~/.config/wirewalker), scans and undo history (~/.local/state/wirewalker) were kept."
   exit 0
 fi
@@ -16,6 +16,7 @@ fi
 mkdir -p "$BIN" "$APPS"
 install -m 755 wirewalker "$BIN/wirewalker"
 install -m 755 wirewalker-gui "$BIN/wirewalker-gui"
+install -m 755 wirewalker-printers "$BIN/wirewalker-printers"
 
 # App launcher entry opens the window. Its second action "Terminal menu" opens the text menu:
 # with xdg-terminal-exec if present (e.g. Omarchy), otherwise the desktop runs it in its own terminal.

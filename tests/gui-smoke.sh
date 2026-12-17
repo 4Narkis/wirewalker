@@ -11,7 +11,7 @@ mkdir -p "$HOME/.config/wirewalker"
 printf '192.168.10.199/24  Site A\n10.1.40.199/24  Site B\n' >"$HOME/.config/wirewalker/favourites"
 
 fail=0
-for page in devices ip cable history tools; do
+for page in devices printers ip cable history tools; do
   log="$OUT/$page.log"
   # shellcheck disable=SC2016  # $1 $2 $3 belong to the inner bash
   if ! xvfb-run -a -s "-screen 0 1100x720x24" bash -c '

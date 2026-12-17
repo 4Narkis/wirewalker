@@ -2,7 +2,7 @@
 # tests/run.sh – checks wirewalker without touching real network settings.
 #   bash tests/run.sh          all tests (the undo test needs root and makes a fake port "wwtest0", removed at the end)
 # Exit code 0 = all passed.
-# shellcheck disable=SC2015  # "test && ok || bad" is fine here: ok/bad never fail
+# shellcheck disable=SC2015,SC2030,SC2031  # SC2030/2031: some tests run in a subshell on purpose (own PATH/undo folder)  # "test && ok || bad" is fine here: ok/bad never fail
 set -u
 cd "$(dirname "$0")/.." || exit 1
 HERE=$PWD
@@ -40,7 +40,7 @@ same "avahi on Fedora" "$(pkg_name avahi-resolve fedora)" "avahi-tools"
 same "avahi on Bazzite (ostree)" "$(pkg_name avahi-resolve ostree)" "avahi-tools"
 same "ip on Fedora" "$(pkg_name ip fedora)" "iproute"
 same "ping on Debian" "$(pkg_name ping debian)" "iputils-ping"
-same "8 tools in the list" "$(wc -l <<<"$TOOLS")" "8"
+same "10 tools in the list" "$(wc -l <<<"$TOOLS")" "10"
 same "awk on openSUSE" "$(pkg_name awk suse)" "gawk"
 pkg_name no-such-tool arch >/dev/null && bad "unknown tool" "had a package" || ok "unknown tool → no package"
 
@@ -89,7 +89,7 @@ fi
 
 echo "Machine mode for the window (--plain)"
 out=$(main --plain tools 2>/dev/null)
-same "tools: 8 programs + the window" "$(wc -l <<<"$out")" "9"
+same "tools: 10 programs + the window" "$(wc -l <<<"$out")" "11"
 has "tools: tab-separated" "$out" $'arp-scan\t'
 out=$(main --plain fav add 192.168.7.199 Site Seven 2>/dev/null)
 same "fav add: nothing on stdout (message goes to stderr)" "$out" ""
@@ -102,6 +102,55 @@ WIREWALKER_PORTS=eth9 bash "$HERE/wirewalker" --plain set 10.1.1.1/24 --port nop
 same "wrong --port → exit 1" "$?" "1"
 has "wrong --port → says why" "$(cat "$HOME/err")" "nope can't be used for this"
 PLAIN=1 yes "question?" && bad "--plain never asks" "said yes" || ok "--plain never asks (answers no)"
+
+echo "Printer finder (wirewalker-printers)"
+pyt() { python3 - "$HERE" <<<"$1"; }
+LOAD='import sys, importlib.machinery as m; P = m.SourceFileLoader("wp", sys.argv[1] + "/wirewalker-printers").load_module(); F = m.SourceFileLoader("fp", sys.argv[1] + "/tests/fake-printer.py").load_module()'
+same "IPP answer is read (model, toner, state)" "$(pyt "$LOAD
+st, a = P.ipp_parse(F.response(7))
+print(st, a['printer-make-and-model'][0], a['marker-levels'], P.STATES[a['printer-state'][0]], a['color-supported'][0])")" "0 Kyocera ECOSYS P5021cdn [80, 45, -1, 5] ready True"
+same "request asks for what we show" "$(pyt "$LOAD
+r = P.ipp_request('ipp://1.2.3.4/ipp/print'); print(r[2:4].hex(), b'marker-levels' in r, r.endswith(b'\x03'))")" "000b True True"
+same "print address: hostname → IP, ipp before ipps" "$(pyt "$LOAD
+print(P.print_address({'printer-uri-supported': ['ipps://km.local:443/ipp/print', 'ipp://km.local/ipp/print']}, '192.168.1.140', (False, '/')))")" "ipp://192.168.1.140/ipp/print"
+same "print address: no list → the address that answered" "$(pyt "$LOAD
+print(P.print_address({}, '10.0.0.5', (True, '/ipp')))")" "ipps://10.0.0.5/ipp"
+same "toner text (unknown, some left)" "$(pyt "$LOAD
+print(P.toner_text({'marker-names': ['Black', 'Cyan', 'Waste'], 'marker-levels': [80, -1, -3]}))")" "Black:80;Cyan:?;Waste:some"
+same "CUPS name: only allowed characters + last IP number" "$(pyt "$LOAD
+print(P.queue_name('HP LaserJet M507 (v2.1)', '192.168.1.141'), P.queue_name('', '10.0.0.9'))")" "HP_LaserJet_M507_v2_1_141 printer_9"
+same "network bigger than /22 is refused" "$(pyt "$LOAD
+try: P.hosts_of(['10.0.0.0/16'])
+except ValueError as e: print(e)")" "NET_TOO_BIG:10.0.0.0/16"
+same "a /30 has 2 addresses" "$(pyt "$LOAD
+print(P.hosts_of(['192.168.1.4/30']))")" "['192.168.1.5', '192.168.1.6']"
+out=$( (main --plain printers 10.9.9.0/24) 2>&1 >/dev/null)
+has "typed network without --yes: not searched (asks first)" "$out" "not searched: 10.9.9.0/24"
+has "network bigger than /22 refused by the engine" "$( (main --plain --yes printers 10.0.0.0/16) 2>&1)" "too big"
+remember_net 10.1.1.0/24; remember_net 10.2.2.0/24; remember_net 10.1.1.0/24
+same "recent networks: newest first, no doubles" "$(main printers recent)" $'10.1.1.0/24\n10.2.2.0/24'
+for i in 1 2 3 4 5 6 7 8 9 10; do remember_net "10.0.$i.0/24"; done
+same "recent networks: at most $RECENT_MAX" "$(main printers recent | wc -l)" "$RECENT_MAX"
+has "printer-add: bad name refused" "$( (main printer-add ipp://10.0.0.5/ipp/print 'bad name') 2>&1)" "letters, digits"
+has "printer-add: bad address refused" "$( (main printer-add http://x/ipp Good_Name) 2>&1)" "not a printer address"
+STUB=$(mktemp -d)
+printf '#!/bin/sh\necho "$*" >>"%s/calls"\n' "$STUB" >"$STUB/lpadmin"; chmod 755 "$STUB/lpadmin"
+( PATH="$STUB:$PATH"; UNDODIR="$STUB/undo"   # own undo folder: the IP-undo tests below count theirs
+  main printer-add ipp://10.0.0.5/ipp/print Office_5 >/dev/null 2>&1; main --yes undo >/dev/null 2>&1 )
+same "printer-add + undo → lpadmin add, then remove" "$(cat "$STUB/calls")" $'-p Office_5 -E -v ipp://10.0.0.5/ipp/print -m everywhere\n-x Office_5'
+if [ "$(id -u)" = 0 ] && ip addr show lo 2>/dev/null | grep -q 127.0.0.1 && ! (echo >/dev/tcp/127.0.0.2/631) 2>/dev/null; then
+  python3 "$HERE/tests/fake-printer.py" 127.0.0.2 127.0.0.3 & fake=$!
+  sleep 1
+  out=$(WIREWALKER_PORTS=lo main --plain --yes printers 127.0.0.0/29 2>/dev/null | grep -v '^printer.127.0.0.1')
+  kill "$fake" 2>/dev/null
+  same "fake printers: 2 found" "$(grep -c '^printer' <<<"$out")" "2"
+  has "fake IPP printer: model, address with IP, toner" "$out" $'127.0.0.2\tIPP,JetDirect\tKyocera ECOSYS P5021cdn'
+  has "fake IPP printer: its own address, hostname replaced" "$out" "ipp://127.0.0.2/ipp/print"
+  has "fake IPP printer: toner levels" "$out" "Black:80;Cyan:45;Magenta:?;Yellow:5"
+  has "JetDirect-only printer: listed, no address (needs driver)" "$out" $'printer\t127.0.0.3\tJetDirect\t'
+else
+  echo "  skip  fake printers need root and a free 127.0.0.2:631"
+fi
 
 echo "Undo (fake port wwtest0)"
 if [ "$(id -u)" = 0 ] && { ip link add wwtest0 type dummy 2>/dev/null || ip link add wwtest0 type veth peer name wwtest1 2>/dev/null; }; then

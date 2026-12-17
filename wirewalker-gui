@@ -15,6 +15,7 @@ import sys
 
 APP_ID = "io.github.narkis.Wirewalker"
 PASSWORD_MINUTES = 10
+TONER_LOW_PERCENT = 15     # toner/ink below this shows in the warning colour
 
 
 # ---------------------------------------------------------------- askpass helper (no GTK needed)
@@ -312,6 +313,7 @@ class Window(Adw.ApplicationWindow):
         self.nav = Gtk.ListBox()
         self.nav.add_css_class("navigation-sidebar")
         self.pages = [("devices", "Devices", "network-workgroup-symbolic"),
+                      ("printers", "Printers", "printer-symbolic"),
                       ("ip", "Fixed IP", "network-wired-symbolic"),
                       ("cable", "Cable check", "network-wired-acquiring-symbolic"),
                       ("history", "History", "document-open-recent-symbolic"),
@@ -357,6 +359,7 @@ class Window(Adw.ApplicationWindow):
 
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
         self.stack.add_named(self.build_devices(), "devices")
+        self.stack.add_named(self.build_printers(), "printers")
         self.stack.add_named(self.build_ip(), "ip")
         self.stack.add_named(self.build_cable(), "cable")
         self.stack.add_named(self.build_history(), "history")
@@ -461,6 +464,32 @@ class Window(Adw.ApplicationWindow):
         box.append(self.hist_list)
         return scroller
 
+    def build_printers(self):
+        scroller, box = page_box()
+        group = boxed_list()
+        self.net_entry = Adw.EntryRow(title="Other network (optional), e.g. 192.168.1.0/24")
+        self.net_entry.add_css_class("monospace")
+        self.net_entry.connect("entry-activated", lambda *_: self.find_printers())
+        group.append(self.net_entry)
+        box.append(section("Find printers", group,
+                           "Finds printers that don't show up in the printer dialog – silent ones, and ones in other "
+                           "networks (other floor, other office). Your own networks are always searched."))
+        self.recent_box = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=6, row_spacing=6,
+                                      column_spacing=6, homogeneous=False, halign=Gtk.Align.START)
+        self.recent_section = section("Recent", self.recent_box)
+        self.recent_section.set_visible(False)
+        box.append(self.recent_section)
+        self.printers_btn = Gtk.Button(label="Find printers", halign=Gtk.Align.START)
+        self.printers_btn.add_css_class("suggested-action")
+        self.printers_btn.connect("clicked", lambda *_: self.find_printers())
+        box.append(self.printers_btn)
+        self.printer_heading = label("", ("heading",))
+        box.append(self.printer_heading)
+        self.printer_list = boxed_list()
+        self.printer_list.set_visible(False)
+        box.append(self.printer_list)
+        return scroller
+
     def build_tools(self):
         scroller, box = page_box()
         self.tools_list = boxed_list()
@@ -478,7 +507,8 @@ class Window(Adw.ApplicationWindow):
         self.stack.set_visible_child_name(key)
         self.title.set_title(title)
         self.split.set_show_content(True)
-        {"history": self.refresh_history, "tools": self.check_tools, "ip": self.update_ip_page}.get(key, lambda: None)()
+        {"history": self.refresh_history, "tools": self.check_tools, "ip": self.update_ip_page,
+         "printers": self.refresh_recent}.get(key, lambda: None)()
 
     def goto(self, key):
         idx = [p[0] for p in self.pages].index(key)
@@ -517,12 +547,12 @@ class Window(Adw.ApplicationWindow):
             return True
 
         GLib.timeout_add(150, tick)
-        for b in (self.scan_btn, self.listen_btn, self.cable_btn):
+        for b in (self.scan_btn, self.listen_btn, self.cable_btn, self.printers_btn):
             b.set_sensitive(False)
 
     def idle(self):
         self.progress.set_visible(False)
-        for b in (self.scan_btn, self.listen_btn, self.cable_btn):
+        for b in (self.scan_btn, self.listen_btn, self.cable_btn, self.printers_btn):
             b.set_sensitive(True)
 
     def port(self):
@@ -875,6 +905,129 @@ class Window(Adw.ApplicationWindow):
 
         self.engine.run(["cable", "--port", r[0]], done)
 
+    # ------------------------------------------------------------ printers
+    def refresh_recent(self):
+        def done(_ok, rows, _msgs):
+            while (child := self.recent_box.get_first_child()) is not None:
+                self.recent_box.remove(child)
+            nets = [r[0] for r in rows if r and r[0]]
+            for net in nets:
+                b = Gtk.Button(label=net)
+                b.add_css_class("pill")
+                b.add_css_class("monospace")
+                b.connect("clicked", lambda _b, n=net: self.net_entry.set_text(n))
+                self.recent_box.append(b)
+            self.recent_section.set_visible(bool(nets))
+
+        self.engine.run(["printers", "recent"], done)
+
+    def find_printers(self):
+        net = self.net_entry.get_text().strip()
+        if not net:
+            self.search_printers([])
+            return
+        dialog = Adw.AlertDialog(heading=f"Search {net}?",
+                                 body="Only search networks you are allowed to. On a customer network, ask first.")
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("search", "Search")
+        dialog.set_response_appearance("search", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("search")
+        dialog.set_close_response("cancel")
+        dialog.connect("response", lambda _d, r: r == "search" and self.search_printers([net, "--yes"]))
+        dialog.present(self)
+
+    def search_printers(self, args):
+        clear(self.printer_list)
+        self.printer_list.set_visible(False)
+        self.printer_heading.set_text("")
+        self.busy("Looking for printers…")
+
+        def done(ok, rows, msgs):
+            self.idle()
+            self.refresh_recent()
+            found = [r + [""] * (13 - len(r)) for r in rows if r and r[0] == "printer"]
+            if not ok:
+                self.toast(self.last_message(msgs, "Search failed"))
+                return
+            n = len(found)
+            self.printer_heading.set_text(f"{n} printer{'s' if n != 1 else ''} found" if n else
+                                          "No printer found. Printer on? Other network? Type it above.")
+            for p in found:
+                self.printer_list.append(self.printer_row(p))
+            self.printer_list.set_visible(bool(found))
+
+        self.engine.run(["printers", *args], done)
+
+    def printer_row(self, p):
+        _, ip, ports, model, name, loc, colour, state, uri, ann, toner, web, queue = p[:13]
+        sub = " · ".join(x for x in (ip, state, loc) if x)
+        r = Adw.ExpanderRow(title=GLib.markup_escape_text(model or "Model unknown"), subtitle=GLib.markup_escape_text(sub))
+        if uri:
+            add = Gtk.Button(label="Add", valign=Gtk.Align.CENTER, tooltip_text="Add this printer to your computer")
+            add.connect("clicked", lambda _b: self.add_printer(uri, queue, model or ip))
+            r.add_suffix(add)
+        details = [("Name", name), ("Location", loc), ("Colour", colour), ("Ports", ports),
+                   ("Announces itself", "yes" if ann == "yes" else "no – the printer dialog won't show it")]
+        for title, value in details:
+            if value:
+                r.add_row(row(title, value))
+        for part in [t for t in toner.split(";") if t]:
+            colour_name, _, level = part.partition(":")
+            t = row(f"Toner {colour_name}", f"{level} %" if level.isdigit() else
+                    ("some left" if level == "some" else "unknown"))
+            if level.isdigit():
+                bar = Gtk.LevelBar(min_value=0, max_value=100, value=int(level), valign=Gtk.Align.CENTER, width_request=120)
+                for mark, at in (("low", TONER_LOW_PERCENT), ("high", 50), ("full", 100)):   # low = warning colour
+                    bar.add_offset_value(mark, at)
+                t.add_suffix(bar)
+            r.add_row(t)
+        if uri:
+            a = row("Print address", uri)
+            copy = Gtk.Button(label="Copy add line", valign=Gtk.Align.CENTER,
+                              tooltip_text="sudo lpadmin line, for adding it by hand")
+            copy.connect("clicked", lambda _b: self.copy_text(f"sudo lpadmin -p {queue} -E -v {uri} -m everywhere"))
+            a.add_suffix(copy)
+            r.add_row(a)
+        else:
+            r.add_row(row("Can't add automatically", f"Only {ports} – needs the maker's driver, model unknown"))
+        if web:
+            w = row("Web page", web)
+            b = Gtk.Button(label="Open", valign=Gtk.Align.CENTER)
+            b.connect("clicked", lambda _b: self.open_uri(web))
+            w.add_suffix(b)
+            r.add_row(w)
+        return r
+
+    def copy_text(self, text):
+        self.get_clipboard().set(text)
+        self.toast("Copied")
+
+    def add_printer(self, uri, queue, label_text):
+        entry = Gtk.Entry(text=queue, activates_default=True)
+        dialog = Adw.AlertDialog(heading=f"Add {label_text}?",
+                                 body="Name on this computer (letters, digits, _ and -). Undo removes it again.")
+        dialog.set_extra_child(entry)
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("add", "Add")
+        dialog.set_response_appearance("add", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("add")
+        dialog.set_close_response("cancel")
+
+        def response(_d, resp):
+            if resp != "add":
+                return
+            self.busy("Adding printer…")
+
+            def done(ok, _rows, msgs):
+                self.idle()
+                self.toast(self.last_message(msgs, "Done").split(". Undo:")[0], undo=ok)
+                self.refresh_history()
+
+            self.engine.run(["printer-add", uri, entry.get_text().strip()], done)
+
+        dialog.connect("response", response)
+        dialog.present(self)
+
     # ------------------------------------------------------------ tools
     def check_tools(self):
         def done(_ok, rows, _msgs):
@@ -917,7 +1070,7 @@ class App(Adw.Application):
         win.present()
         if "--scan" in sys.argv:                 # wirewalker gui --scan: scan right away
             GLib.timeout_add(800, lambda: win.scan() and False)
-        for key in ("ip", "cable", "history", "tools"):
+        for key in ("printers", "ip", "cable", "history", "tools"):
             if f"--{key}" in sys.argv:            # wirewalker gui --tools etc.: open that page
                 GLib.idle_add(lambda k=key: win.goto(k) and False)
 
