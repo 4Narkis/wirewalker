@@ -2,6 +2,13 @@
 
 Version rule: 0.ROUND.FIX – a new round of features raises the middle number, fixes the last one. 1.0 after real-site proof.
 
+## 0.5.1 – German everywhere (22.12.2026)
+- **The whole window is in German now**, not only the start screen and guides: Devices, Printers, Fixed IP, Cable check, History, Tools, every button, hint and message at the bottom.
+- **The terminal speaks German too:** menu, every message, the tables, `wirewalker help`, the installer. History shows "192.168.10.5/24 gesetzt" instead of "set 192.168.10.5/24".
+- One language rule for window and terminal: `WIREWALKER_LANG=de` (or `en`), then the language picked in the window's menu, then the system language, else English.
+- For developers: in `wirewalker` every text stands twice, side by side – `good "saved" "gespeichert"`. Data stays English: the lines of `--plain` and what undo files store. The test fails if a message has no German twin or the window has a fixed text.
+- App launcher entry has a German description. 109 tests.
+
 ## 0.5.0 – Wirewalker walks you through it (17.12.2026)
 - **Start screen "What do you want to do?"** with search (German and English words) and task tiles. Opens first; the tools are one click away under **All tools**.
 - **Guides** that check step by step and explain in plain words what was found and what to do: Find a device, Connect to a device (joins the device's network if needed), Find a printer, Is my cable OK?, Undo my last change. **Copy for IT** on every guide.

@@ -7,8 +7,9 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 HERE=$PWD
 FIX="$HERE/tests/fixtures"
-export HOME XDG_CONFIG_HOME XDG_STATE_HOME
+export HOME XDG_CONFIG_HOME XDG_STATE_HOME WIREWALKER_LANG
 HOME=$(mktemp -d); XDG_CONFIG_HOME="$HOME/.config"; XDG_STATE_HOME="$HOME/.local/state"
+WIREWALKER_LANG=en          # the tests below compare English texts; the "Language" block tests German
 # shellcheck source=wirewalker
 source "$HERE/wirewalker"
 set +e
@@ -103,6 +104,39 @@ same "wrong --port → exit 1" "$?" "1"
 has "wrong --port → says why" "$(cat "$HOME/err")" "nope can't be used for this"
 PLAIN=1 yes "question?" && bad "--plain never asks" "said yes" || ok "--plain never asks (answers no)"
 
+echo "Language (English + German)"
+# lang_of VAR=value… – which language the engine picks with only these variables set
+# shellcheck disable=SC2016  # $1 and $WW_LANG are meant for the inner bash
+lang_of() { ( unset WIREWALKER_LANG LC_ALL LC_MESSAGES LANG; env "$@" XDG_CONFIG_HOME="$HOME/langtest" bash -c 'source "$1"; echo "$WW_LANG"' _ "$HERE/wirewalker" 2>/dev/null ); }
+same "WIREWALKER_LANG=de → German" "$(lang_of WIREWALKER_LANG=de)" "de"
+same "system language de_DE → German" "$(lang_of LANG=de_DE.UTF-8)" "de"
+same "LC_ALL beats LANG" "$(lang_of LC_ALL=de_AT.UTF-8 LANG=en_US.UTF-8)" "de"
+same "other system language → English" "$(lang_of LANG=fr_FR.UTF-8)" "en"
+same "nothing set → English" "$(lang_of WW_X=1)" "en"
+mkdir -p "$HOME/langtest/wirewalker"; printf '# comment\nlanguage=de\n' >"$HOME/langtest/wirewalker/settings"
+same "language saved by the window → German" "$(lang_of LANG=en_US.UTF-8)" "de"
+same "WIREWALKER_LANG beats the saved language" "$(lang_of WIREWALKER_LANG=en)" "en"
+rm -rf "$HOME/langtest"
+de() { WIREWALKER_LANG=de bash "$HERE/wirewalker" "$@" 2>&1; }
+has "German: message" "$(de fav del x)" "wirewalker fav del <Nummer>"
+has "German: error with ✗" "$(de set 1.2.3)" "✗ kein Favorit passt zu '1.2.3'"
+has "German: unknown command + German help" "$(de nonsense)" "Geräte mit UNBEKANNTER IP finden"
+has "German: tools table" "$(de tools)" "Gerätetest: lebt es?"
+has "German: --plain tools gives German texts for the window" "$(de --plain tools)" $'ping\t'
+has "German: typed network still asks first" "$(de --plain printers 10.9.9.0/24)" "nicht durchsucht: 10.9.9.0/24"
+same "German: data lines stay English (switch finder)" "$(WW_LANG=de parse_neighbour <"$FIX/cdp.txt" | tail -1)" $'Told by\tCDP (Cisco)'
+same "German: label only for showing" "$(WW_LANG=de neighbour_label "Told by")" "Gemeldet per"
+same "German: history text (stored English, shown German)" "$(WW_LANG=de action_text "set 192.168.10.5/24")|$(WW_LANG=de action_text "add printer Office_5")|$(action_text "set 192.168.10.5/24")" "192.168.10.5/24 gesetzt|Drucker Office_5 angelegt|set 192.168.10.5/24"
+same "German: yes/no question accepts j" "$( (WW_LANG=de; yes "Go?" "Los?" <<<"j" && echo yes) 2>/dev/null)" "yes"
+# every message must have its German twin: good/problem/tell/yes "English" "Deutsch"
+# shellcheck disable=SC2016  # the $ in the pattern are plain text
+out=$(grep -nE '(^|[;{&|(] *)(good|problem|tell|yes) "[^"]*"( *(\|\||;|&&)|$)' "$HERE/wirewalker" "$HERE/install.sh" | grep -vE '" "|tell "\$hint"|tell "Duplex: \$v"|^[^:]*:[0-9]+:(good|problem|tell|yes)\(\)')
+same "every message has a German text next to it" "$out" ""
+same "German help lists the same commands as the English one" \
+  "$(WIREWALKER_LANG=de bash "$HERE/wirewalker" help | grep -oE '^  wirewalker [a-z-]+( add)?' | awk '{print $2 $3}' | sort | paste -sd' ')" \
+  "$(bash "$HERE/wirewalker" help | grep -oE '^  wirewalker [a-z-]+( add)?' | awk '{print $2 $3}' | sort | paste -sd' ')"
+same "help has all 18 command lines" "$(bash "$HERE/wirewalker" help | grep -cE '^  wirewalker ')" "18"
+
 echo "Printer finder (wirewalker-printers)"
 pyt() { python3 - "$HERE" <<<"$1"; }
 # load files without .py ending as modules (exec_module: load_module is gone in newer Python, Fedora 12/2026)
@@ -172,6 +206,22 @@ for key, text in d["ui"].items():
 for key in sorted(set(re.findall(r'\bT\("([a-z0-9_.-]+)"', gui))):
     if key not in d["ui"]:
         problems.append(f"wirewalker-gui uses T('{key}') but guides.json has no such text")
+for key in sorted(set(re.findall(r'\bN\("([a-z0-9_.-]+)"', gui))):       # counted texts need .one and .many
+    for form in ("one", "many"):
+        if f"{key}.{form}" not in d["ui"]:
+            problems.append(f"wirewalker-gui uses N('{key}') but guides.json has no {key}.{form}")
+used = set(re.findall(r"""["']([a-z0-9_.-]+)["']""", gui))
+for key in d["ui"]:
+    counted = key.endswith((".one", ".many")) and key.rsplit(".", 1)[0] in used
+    if key not in used and not counted and not key.startswith(("kind.", "nb.")):   # kind.* and nb.* are built from data
+        problems.append(f"text {key} is in guides.json but wirewalker-gui never uses it")
+for line in gui.splitlines():                       # no English left in the window: texts only via T()/N()
+    m = re.search(r'(?:label|title|tooltip_text|description|heading|body|placeholder_text)="([^"]*[A-Za-z]{3}[^"]*)"', line)
+    if m and m.group(1) not in ("Wirewalker", "sudo lpadmin …"):
+        problems.append(f"wirewalker-gui has a fixed text: {m.group(1)}")
+    m = re.search(r'\.(?:toast|busy|set_text|set_title|set_label)\(f?"([^"]*[A-Za-z]{3}[^"]*)"', line)
+    if m:
+        problems.append(f"wirewalker-gui has a fixed text: {m.group(1)}")
 for g in d["guides"]:
     for field in ("title", "sub", "keywords"):
         for lang in ("en", "de"):
@@ -193,6 +243,16 @@ print(hits("drucker"), hits("printer"), hits("kabel langsam"), hits("SPS"), hits
 PY
 )
   same "search finds guides in German and English" "$out" "printer,undo|printer,undo|cable|find,connect|undo|none"
+  out=$(WIREWALKER_LANG=de python3 - "$HERE" <<'PY'
+import importlib.machinery as m, importlib.util as u, sys
+loader = m.SourceFileLoader("wg", sys.argv[1] + "/wirewalker-gui")
+wg = u.module_from_spec(u.spec_from_loader("wg", loader)); loader.exec_module(wg)
+print(wg.N("dev.count", 1), wg.N("dev.count", 3), wg.neighbour_label("Told by"), wg.neighbour_label("Switch"),
+      wg.short("enp3s0 hat jetzt 10.0.0.5/24. Zurück: wirewalker dhcp · Rückgängig: wirewalker undo"),
+      wg.short("printer X added. Print a test page. Undo: wirewalker undo"), sep="|")
+PY
+)
+  same "window in German: counts, switch labels, short messages" "$out" "1 Gerät im Netzwerk|3 Geräte im Netzwerk|Gemeldet per|Switch|enp3s0 hat jetzt 10.0.0.5/24|printer X added. Print a test page"
   out=$(XDG_CONFIG_HOME="$HOME/lang" python3 - "$HERE" <<'PY'
 import importlib.machinery as m, importlib.util as u, os, sys
 loader = m.SourceFileLoader("wg", sys.argv[1] + "/wirewalker-gui")
@@ -231,6 +291,8 @@ if [ "$(id -u)" = 0 ] && { ip link add wwtest0 type dummy 2>/dev/null || ip link
   same "history --plain: 4 changes" "$(wc -l <<<"$out")" "4"
   has "history --plain: newest first, can be undone" "$(head -1 <<<"$out")" $'undo\t'
   has "history --plain: newest is the second join" "$(head -1 <<<"$out")" "set 192.168.60.198/24"
+  has "history in German: shown translated" "$(WW_LANG=de PLAIN=1 do_history 2>/dev/null | head -1)" "192.168.60.198/24 gesetzt"
+  has "history in German: the undo file itself stays English (data)" "$(cat "$UNDODIR"/*.undo)" "action=set 192.168.60.198/24"
   out=$(bash "$HERE/wirewalker" --plain --yes set 192.168.61.5 --port wwtest0 2>&1 >/dev/null)
   same "set via command line (--plain --port --yes) → exit 0" "$?" "0"
   same "set via command line changed the port" "$(addrs)" "192.168.61.5/24 "

@@ -22,7 +22,7 @@
 #   wirewalker --version    show the version
 #
 # For the window and scripts: --plain (tab-separated data on stdout, messages on stderr, never asks),
-#   --yes (answer yes), --port NAME (or ALL for scan/listen), --seconds N (listen time).
+#   --yes (answer yes), --port NAME (or ALL for scan/listen), --seconds N (listen time). Language: WIREWALKER_LANG=en or de.
 #
 # Cable managed by NetworkManager → profile "Direct cable" (stays until "wirewalker dhcp").
 # Cable not managed by NetworkManager → temporary IP, gone after unplug/reboot.
@@ -32,10 +32,10 @@
 # Favourites: ~/.config/wirewalker/favourites – one per line: IP/prefix, then a name.
 # Scan results: ~/.local/state/wirewalker/ – one file per scan, for the site documentation.
 #
-# HOW THIS IS BUILT: settings, the tool list, small helpers, one function per job, the command list at the bottom.
+# HOW THIS IS BUILT: settings, the tool list, language (every text English + German), small helpers, one function per job, the command list at the bottom.
 
 set -u
-VERSION="0.5.0"
+VERSION="0.5.1"
 
 # ------------------------------------------------------------------ settings
 PROFILE="Direct cable"                                   # NetworkManager profile name
@@ -49,17 +49,17 @@ SWITCH_SECONDS=65                                        # switches announce the
 CHECK_PORTS="21|FTP 22|SSH 23|Telnet 80|web_page 102|Siemens_S7 443|web_page_(https) 502|Modbus_TCP 1883|MQTT 4840|OPC_UA 8080|web_page_(alt) 44818|EtherNet/IP"
 
 # ------------------------------------------------------------------ the tools wirewalker uses
-# program|what for|Arch|Debian/Ubuntu|Fedora|openSUSE  (package names differ per distro)
-TOOLS="awk|reading tool output (always needed)|gawk|gawk|gawk|gawk
-ip|network settings (always needed)|iproute2|iproute2|iproute|iproute2
-ping|device check: is it alive?|iputils|iputils-ping|iputils|iputils
-arp-scan|scan: who is on this network|arp-scan|arp-scan|arp-scan|arp-scan
-tcpdump|listen + cable check (which switch port)|tcpdump|tcpdump|tcpdump|tcpdump
-nmap|device check: open ports, web page|nmap|nmap|nmap|nmap
-ethtool|cable check: link and speed|ethtool|ethtool|ethtool|ethtool
-avahi-resolve|device names in the scan (needs avahi-daemon running)|avahi|avahi-utils|avahi-tools|avahi-utils
-python3|find printers (asks each printer about itself)|python|python3|python3|python3
-lpadmin|add a found printer (CUPS)|cups|cups-client|cups|cups-client"
+# program|what for|Arch|Debian/Ubuntu|Fedora|openSUSE|what for (German)  (package names differ per distro)
+TOOLS="awk|reading tool output (always needed)|gawk|gawk|gawk|gawk|Ausgaben der Programme lesen (immer nötig)
+ip|network settings (always needed)|iproute2|iproute2|iproute|iproute2|Netzwerk-Einstellungen (immer nötig)
+ping|device check: is it alive?|iputils|iputils-ping|iputils|iputils|Gerätetest: lebt es?
+arp-scan|scan: who is on this network|arp-scan|arp-scan|arp-scan|arp-scan|Suchen: wer ist in diesem Netzwerk
+tcpdump|listen + cable check (which switch port)|tcpdump|tcpdump|tcpdump|tcpdump|Lauschen + Kabeltest (welcher Switch-Port)
+nmap|device check: open ports, web page|nmap|nmap|nmap|nmap|Gerätetest: offene Ports, Webseite
+ethtool|cable check: link and speed|ethtool|ethtool|ethtool|ethtool|Kabeltest: Verbindung und Geschwindigkeit
+avahi-resolve|device names in the scan (needs avahi-daemon running)|avahi|avahi-utils|avahi-tools|avahi-utils|Gerätenamen beim Suchen (avahi-daemon muss laufen)
+python3|find printers (asks each printer about itself)|python|python3|python3|python3|Drucker finden (fragt jeden Drucker nach sich selbst)
+lpadmin|add a found printer (CUPS)|cups|cups-client|cups|cups-client|gefundenen Drucker hinzufügen (CUPS)"
 
 # packages for the window (wirewalker gui): Python + GTK4 + libadwaita.  family|packages
 GUI_PKGS="arch|python python-gobject gtk4 libadwaita
@@ -71,18 +71,40 @@ RECENT_NETS="${XDG_CONFIG_HOME:-$HOME/.config}/wirewalker/printer-networks"   # 
 RECENT_MAX=8                                             # how many typed networks are remembered
 PRINTER_MIN_PREFIX=22                                    # own networks bigger than /22 are not searched whole (gentle) → type a part
 
+SETTINGS="${XDG_CONFIG_HOME:-$HOME/.config}/wirewalker/settings"   # the window saves the language here (language=de)
+
 PLAIN=0          # 1 = machine mode for the window (--plain)
 WANT_PORT=""     # --port NAME
+
+# ------------------------------------------------------------------ language
+# Every text stands twice, side by side: English first, German second –  good "saved" "gespeichert".
+# Which one is shown – same rule as the window: WIREWALKER_LANG (en/de), then the language saved by the window,
+# then the system language (LANG=de_DE… → de), else English.
+# NOT translated on purpose: the data lines of --plain (the window reads them) and what is stored in undo files.
+ww_language() {
+  local c line saved=""
+  [ -r "$SETTINGS" ] && while IFS= read -r line; do [[ "$line" == language=* ]] && saved=${line#language=}; done <"$SETTINGS"
+  for c in "${WIREWALKER_LANG:-}" "$saved"; do
+    case "$c" in en | de) echo "$c"; return ;; esac
+  done
+  c=${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}
+  case "${c:0:2}" in de) echo de ;; *) echo en ;; esac
+}
+WW_LANG=$(ww_language)
+# L "English" "Deutsch" – prints the one for the current language (for texts inside printf, read -p and data fields)
+# Columns: printf pads by bytes, and ä ö ü ß are 2 bytes → German texts that sit in a padded column avoid them.
+L() { if [ "$WW_LANG" = de ] && [ -n "${2:-}" ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
 
 # ------------------------------------------------------------------ output
 if [ -t 1 ]; then G=$'\e[32m'; R=$'\e[31m'; B=$'\e[1m'; D=$'\e[2m'; N=$'\e[0m'; else G=''; R=''; B=''; D=''; N=''; fi
 # messages go to stderr in --plain mode, so stdout only carries data for the window
-msg()     { if [ "$PLAIN" = 1 ]; then printf '%s\n' "$1" >&2; else printf '%s\n' "$1"; fi; }
-good()    { msg "${G}✓${N} $1"; }
-problem() { msg "${R}✗${N} $1"; }
-tell()    { msg "  $1"; }
+# msg/good/problem/tell "English" ["Deutsch"]
+msg()     { local t=$1; [ "$WW_LANG" = de ] && [ -n "${2:-}" ] && t=$2; if [ "$PLAIN" = 1 ]; then printf '%s\n' "$t" >&2; else printf '%s\n' "$t"; fi; }
+good()    { msg "${G}✓${N} $1" ${2:+"${G}✓${N} $2"}; }
+problem() { msg "${R}✗${N} $1" ${2:+"${R}✗${N} $2"}; }
+tell()    { msg "  $1" ${2:+"  $2"}; }
 emit()    { local IFS=$'\t'; printf '%s\n' "$*"; }   # one tab-separated data line (--plain)
-yes()     { [ "${ASSUME_YES:-0}" = 1 ] && return 0; [ "$PLAIN" = 1 ] && return 1; local a; read -r -p "→ $1 [y/n] " a; [[ "$a" =~ ^[yYjJ] ]]; }
+yes()     { [ "${ASSUME_YES:-0}" = 1 ] && return 0; [ "$PLAIN" = 1 ] && return 1; local a; read -r -p "→ $(L "$@") $(L "[y/n]" "[j/n]") " a; [[ "$a" =~ ^[yYjJ] ]]; }
 
 # ------------------------------------------------------------------ helpers
 
@@ -95,7 +117,7 @@ run_root() {
 }
 root_ready() {   # ask for the password once, before the work starts
   [ "$(id -u)" = 0 ] && return 0
-  if [ -n "${SUDO_ASKPASS:-}" ]; then sudo -A -v 2>/dev/null || { problem "no password given"; return 1; }
+  if [ -n "${SUDO_ASKPASS:-}" ]; then sudo -A -v 2>/dev/null || { problem "no password given" "kein Passwort eingegeben"; return 1; }
   else sudo -v; fi
 }
 
@@ -121,7 +143,7 @@ pkg_family() {
 # (pure Bash, no awk: it must work before awk itself is installed)
 pkg_name() {
   local fam=${2:-$(pkg_family)} p what arch deb fed suse
-  while IFS='|' read -r p what arch deb fed suse; do
+  while IFS='|' read -r p what arch deb fed suse _; do
     [ "$p" = "$1" ] || continue
     case "$fam" in arch) echo "$arch" ;; fedora | ostree) echo "$fed" ;; suse) echo "$suse" ;; *) echo "$deb" ;; esac
     return 0
@@ -146,8 +168,8 @@ install_pkgs() {
   esac
   run_root "${cmd[@]}" "$@" && return 0
   local p
-  tell "Installing one by one to see which package is the problem…"
-  for p in "$@"; do run_root "${cmd[@]}" "$p" >/dev/null 2>&1 || problem "package $p could not be installed on this system"; done
+  tell "Installing one by one to see which package is the problem…" "Installiere einzeln, um das Problem-Paket zu finden…"
+  for p in "$@"; do run_root "${cmd[@]}" "$p" >/dev/null 2>&1 || problem "package $p could not be installed on this system" "Paket $p ließ sich auf diesem System nicht installieren"; done
 }
 
 # gui_ready – can the window start? (Python with GTK4 + libadwaita)
@@ -167,7 +189,7 @@ do_setup() {
     command -v awk >/dev/null || miss+=(awk)            # gui_pkgs needs awk
     miss+=(window)
   fi
-  if [ ${#miss[@]} -eq 0 ]; then good "all tools are installed"; return 0; fi
+  if [ ${#miss[@]} -eq 0 ]; then good "all tools are installed" "alle Programme sind installiert"; return 0; fi
   for p in "${miss[@]}"; do
     if [ "$p" = window ]; then
       command -v awk >/dev/null || install_pkgs "$fam" gawk >/dev/null 2>&1   # needed to read the list below
@@ -177,30 +199,30 @@ do_setup() {
     pk=$(pkg_name "$p" "$fam") || continue
     [[ " ${pkgs[*]} " == *" $pk "* ]] || pkgs+=("$pk")
   done
-  [ ${#pkgs[@]} -gt 0 ] || { problem "no package names known for: ${miss[*]}"; return 1; }
-  echo "Missing: ${miss[*]}"
+  [ ${#pkgs[@]} -gt 0 ] || { problem "no package names known for: ${miss[*]}" "keine Paketnamen bekannt für: ${miss[*]}"; return 1; }
+  echo "$(L "Missing" "Fehlt"): ${miss[*]}"
   case "$fam" in
     ostree)
-      tell "This system is immutable (Bazzite / Fedora Atomic). Normal installs don't work here."
-      tell "Install with:  rpm-ostree install ${pkgs[*]}   (then reboot). wirewalker doesn't do this for you because of the reboot."
+      tell "This system is immutable (Bazzite / Fedora Atomic). Normal installs don't work here." "Dieses System ist unveränderlich (Bazzite / Fedora Atomic). Normale Installationen gehen hier nicht."
+      tell "Install with:  rpm-ostree install ${pkgs[*]}   (then reboot). wirewalker doesn't do this for you because of the reboot." "Installieren mit:  rpm-ostree install ${pkgs[*]}   (danach neu starten). wirewalker macht das nicht selbst, wegen des Neustarts."
       return 1 ;;
     unknown)
-      tell "Unknown package manager. Please install these with your package manager: ${pkgs[*]}"
+      tell "Unknown package manager. Please install these with your package manager: ${pkgs[*]}" "Unbekannte Paketverwaltung. Bitte installiere diese Pakete selbst: ${pkgs[*]}"
       return 1 ;;
   esac
-  yes "Install all now (${pkgs[*]})?" || return 1
+  yes "Install all now (${pkgs[*]})?" "Jetzt alles installieren (${pkgs[*]})?" || return 1
   install_pkgs "$fam" "${pkgs[@]}"
   mapfile -t miss < <(missing_tools)
   [ "$with_gui" = --gui ] && ! gui_ready && miss+=(window)
-  if [ ${#miss[@]} -eq 0 ]; then good "all tools are installed"; return 0; fi
-  problem "still missing: ${miss[*]} – see: wirewalker tools"
+  if [ ${#miss[@]} -eq 0 ]; then good "all tools are installed" "alle Programme sind installiert"; return 0; fi
+  problem "still missing: ${miss[*]} – see: wirewalker tools" "fehlt noch: ${miss[*]} – siehe: wirewalker tools"
   return 1
 }
 
 # need PROGRAM – make sure a program is there; offers to install everything missing at once
 need() {
   find_tool "$1" >/dev/null && return 0
-  problem "$1 is not installed"
+  problem "$1 is not installed" "$1 ist nicht installiert"
   do_setup || true
   find_tool "$1" >/dev/null && return 0
   exit 1
@@ -208,28 +230,31 @@ need() {
 
 # do_tools [--check] – table of all tools. --check: exit 1 if any is missing (used by the automatic distro test)
 do_tools() {
-  local fam p what bad=0
+  local fam p what whatde bad=0
   fam=$(pkg_family)
   if [ "$PLAIN" = 1 ]; then                             # program installed(1/0) package what-for
-    while IFS='|' read -r p what _; do
-      emit "$p" "$(find_tool "$p" >/dev/null && echo 1 || echo 0)" "$(pkg_name "$p" "$fam")" "$what"
+    while IFS='|' read -r p what _ _ _ _ whatde; do
+      emit "$p" "$(find_tool "$p" >/dev/null && echo 1 || echo 0)" "$(pkg_name "$p" "$fam")" "$(L "$what" "$whatde")"
     done <<<"$TOOLS"
-    emit window "$(gui_ready && echo 1 || echo 0)" "$(gui_pkgs "$fam")" "the window (Python + GTK4 + libadwaita)"
+    emit window "$(gui_ready && echo 1 || echo 0)" "$(gui_pkgs "$fam")" "$(L "the window (Python + GTK4 + libadwaita)" "das Fenster (Python + GTK4 + libadwaita)")"
     return 0
   fi
-  printf '%s%-14s %-8s %-15s %s%s\n' "$B" "Program" "Status" "Package" "What for" "$N"
-  while IFS='|' read -r p what _; do
+  printf '%s%-14s %-8s %-15s %s%s\n' "$B" "$(L "Program" "Programm")" "Status" "$(L "Package" "Paket")" "$(L "What for" "Wofür")" "$N"
+  while IFS='|' read -r p what _ _ _ _ whatde; do
+    what=$(L "$what" "$whatde")
     if find_tool "$p" >/dev/null; then
-      printf '%-14s %s✓ yes%s    %-15s %s\n' "$p" "$G" "$N" "$(pkg_name "$p" "$fam")" "$what"
+      printf '%-14s %s✓ %-4s%s   %-15s %s\n' "$p" "$G" "$(L "yes" "ja")" "$N" "$(pkg_name "$p" "$fam")" "$what"
     else
-      printf '%-14s %s✗ no%s     %-15s %s\n' "$p" "$R" "$N" "$(pkg_name "$p" "$fam")" "$what"
+      printf '%-14s %s✗ %-4s%s   %-15s %s\n' "$p" "$R" "$(L "no" "nein")" "$N" "$(pkg_name "$p" "$fam")" "$what"
       bad=1
     fi
   done <<<"$TOOLS"
   echo
-  tell "System: $fam · NetworkManager: $(command -v nmcli >/dev/null && echo yes || echo 'no (temporary IPs instead)')"
-  tell "Window (wirewalker gui): $(gui_ready && echo 'ready' || echo "not installed – wirewalker setup --gui ($(gui_pkgs "$fam"))")"
-  if [ "$bad" = 0 ]; then good "everything there"; else tell "Install the missing ones in one go: wirewalker setup"; fi
+  if command -v nmcli >/dev/null; then tell "System: $fam · NetworkManager: yes" "System: $fam · NetworkManager: ja"
+  else tell "System: $fam · NetworkManager: no (temporary IPs instead)" "System: $fam · NetworkManager: nein (stattdessen vorübergehende IPs)"; fi
+  if gui_ready; then tell "Window (wirewalker gui): ready" "Fenster (wirewalker gui): bereit"
+  else tell "Window (wirewalker gui): not installed – wirewalker setup --gui ($(gui_pkgs "$fam"))" "Fenster (wirewalker gui): nicht installiert – wirewalker setup --gui ($(gui_pkgs "$fam"))"; fi
+  if [ "$bad" = 0 ]; then good "everything there" "alles da"; else tell "Install the missing ones in one go: wirewalker setup" "Fehlende in einem Rutsch installieren: wirewalker setup"; fi
   [ "${1:-}" = --check ] && return "$bad"
   return 0
 }
@@ -274,12 +299,13 @@ look_ports() {
 }
 
 describe_port() {   # "enp0s20f0u2 (USB adapter, cable plugged in)"
-  local n=$1 kind="built-in" cable="no cable"
-  readlink -f "/sys/class/net/$n/device" 2>/dev/null | grep -q /usb && kind="USB adapter"
-  [ -e "/sys/class/net/$n/wireless" ] && kind="Wi-Fi"
-  [ -e "/sys/class/net/$n/bridge" ] && kind="bridge"
-  [ -e "/sys/class/net/$n/master" ] && kind="cable inside bridge $(basename "$(readlink -f "/sys/class/net/$n/master")")"
-  [ "$(cat "/sys/class/net/$n/carrier" 2>/dev/null)" = 1 ] && cable="cable plugged in"
+  local n=$1 kind cable
+  kind=$(L "built-in" "eingebaut"); cable=$(L "no cable" "kein Kabel")
+  readlink -f "/sys/class/net/$n/device" 2>/dev/null | grep -q /usb && kind=$(L "USB adapter" "USB-Adapter")
+  [ -e "/sys/class/net/$n/wireless" ] && kind=$(L "Wi-Fi" "WLAN")
+  [ -e "/sys/class/net/$n/bridge" ] && kind=$(L "bridge" "Bridge")
+  [ -e "/sys/class/net/$n/master" ] && kind="$(L "cable inside bridge" "Kabel in Bridge") $(basename "$(readlink -f "/sys/class/net/$n/master")")"
+  [ "$(cat "/sys/class/net/$n/carrier" 2>/dev/null)" = 1 ] && cable=$(L "cable plugged in" "Kabel steckt")
   printf '%s (%s, %s)' "$n" "$kind" "$cable"
 }
 
@@ -296,11 +322,11 @@ pick_port() {
   esac
   if [ ${#ports[@]} -eq 0 ]; then
     case "$mode" in
-      look)  problem "no network found" ;;
-      wired) problem "no cable port found" ;;
-      *)     problem "no free cable port to change"
-             tell "Your network cable belongs to a bridge or there is none, and wirewalker never changes those."
-             tell "Scan and listen still work. For a fixed IP: plug in a USB network adapter." ;;
+      look)  problem "no network found" "kein Netzwerk gefunden" ;;
+      wired) problem "no cable port found" "kein Kabelanschluss gefunden" ;;
+      *)     problem "no free cable port to change" "kein freier Kabelanschluss zum Ändern"
+             tell "Your network cable belongs to a bridge or there is none, and wirewalker never changes those." "Dein Netzwerkkabel gehört zu einer Bridge oder es gibt keins – und die ändert wirewalker nie."
+             tell "Scan and listen still work. For a fixed IP: plug in a USB network adapter." "Suchen und Lauschen gehen trotzdem. Für eine feste IP: USB-Netzwerkadapter einstecken." ;;
     esac
     exit 1
   fi
@@ -309,21 +335,21 @@ pick_port() {
     if [ "$WANT_PORT" = ALL ] && [ "$mode" = look ]; then PORT=ALL; return; fi
     local x
     for x in "${ports[@]}"; do [ "$x" = "$WANT_PORT" ] && { PORT=$x; PORTS=("$x"); return; }; done
-    problem "$WANT_PORT can't be used for this"
-    [ -z "$mode" ] && tell "Only free cable ports can get a fixed IP (no Wi-Fi, no bridge, no cable inside a bridge)."
+    problem "$WANT_PORT can't be used for this" "$WANT_PORT geht dafür nicht"
+    [ -z "$mode" ] && tell "Only free cable ports can get a fixed IP (no Wi-Fi, no bridge, no cable inside a bridge)." "Nur freie Kabelanschlüsse können eine feste IP bekommen (kein WLAN, keine Bridge, kein Kabel in einer Bridge)."
     exit 1
   fi
   if [ ${#ports[@]} -eq 1 ]; then PORT=${ports[0]}; return; fi
-  [ "$PLAIN" = 1 ] && { problem "several networks – say which one with --port"; exit 1; }
-  echo "Which network?"
+  [ "$PLAIN" = 1 ] && { problem "several networks – say which one with --port" "mehrere Netzwerke – sag mit --port, welches"; exit 1; }
+  L "Which network?" "Welches Netzwerk?"; echo
   for i in "${!ports[@]}"; do printf '  %d  %s\n' $((i + 1)) "$(describe_port "${ports[$i]}")"; done
   if [ "$mode" = look ]; then
-    read -r -p "→ number (Enter = all): " a
+    read -r -p "$(L "→ number (Enter = all): " "→ Nummer (Enter = alle): ")" a
     [ -z "$a" ] && { PORT=ALL; return; }        # PORTS keeps every network
   else
-    read -r -p "→ number: " a
+    read -r -p "$(L "→ number: " "→ Nummer: ")" a
   fi
-  if ! [[ "$a" =~ ^[0-9]+$ ]] || [ "$a" -lt 1 ] || [ "$a" -gt ${#ports[@]} ]; then problem "no such number"; exit 1; fi
+  if ! [[ "$a" =~ ^[0-9]+$ ]] || [ "$a" -lt 1 ] || [ "$a" -gt ${#ports[@]} ]; then problem "no such number" "diese Nummer gibt es nicht"; exit 1; fi
   PORT=${ports[$((a - 1))]}
   PORTS=("$PORT")
 }
@@ -343,7 +369,7 @@ maker() {
   local key
   key=$(tr -d ':' <<<"${1^^}" | cut -c1-6)
   [[ "$key" =~ ^[0-9A-F]{6}$ ]] || { echo "?"; return; }
-  if (( 16#${key:0:2} & 2 )); then echo "random/virtual MAC"; return; fi
+  if (( 16#${key:0:2} & 2 )); then L "random/virtual MAC" "Zufalls-MAC/virtuell"; echo; return; fi
   [ -r "$OUI" ] && awk -F'\t' -v k="$key" '$1==k {print $2; found=1; exit} END {if (!found) print "?"}' "$OUI" || echo "?"
 }
 
@@ -400,6 +426,18 @@ snapshot() {   # snapshot "what is about to happen"   (PORT must be set)
   } >"$f"
 }
 
+# action_text "set 192.168.10.5/24" – undo files store what happened in English (they are data and must stay
+# readable whatever the language is later); this turns it into the user's language for showing.
+action_text() {
+  [ "$WW_LANG" = de ] || { printf '%s' "$1"; return; }
+  case "$1" in
+    "set "*)                    printf '%s gesetzt' "${1#set }" ;;
+    "back to automatic (DHCP)") printf 'wieder automatisch (DHCP)' ;;
+    "add printer "*)            printf 'Drucker %s angelegt' "${1#add printer }" ;;
+    *)                          printf '%s' "$1" ;;
+  esac
+}
+
 latest_undo() {   # newest file not yet undone
   local f=()
   shopt -s nullglob; f=("$UNDODIR"/*.undo); shopt -u nullglob
@@ -409,23 +447,26 @@ latest_undo() {   # newest file not yet undone
 
 do_undo() {
   local file k v
-  file=$(latest_undo) || { good "nothing to undo"; return 0; }
+  file=$(latest_undo) || { good "nothing to undo" "nichts rückgängig zu machen"; return 0; }
   local -A s=()
   while IFS='=' read -r k v; do s[$k]=$v; done <"$file"
-  msg "Last change: ${s[when]} – ${s[action]}$([ "${s[mode]}" = printer ] || echo " on ${s[port]}")"
+  local act
+  act=$(action_text "${s[action]}")
+  if [ "${s[mode]}" = printer ]; then msg "Last change: ${s[when]} – $act" "Letzte Änderung: ${s[when]} – $act"
+  else msg "Last change: ${s[when]} – $act on ${s[port]}" "Letzte Änderung: ${s[when]} – $act an ${s[port]}"; fi
   case "${s[mode]}" in
-    printer) tell "Back to: printer \"${s[name]}\" removed again" ;;
-    ip) tell "Back to: ${s[addrs]:-no IP}" ;;
-    nm) if [ "${s[existed]}" = 1 ]; then tell "Back to: profile \"$PROFILE\" as before (${s[addrs]:-automatic}), connection: ${s[active]:-none}"
-        else tell "Back to: remove profile \"$PROFILE\" (wirewalker made it), connection: ${s[active]:-none}"; fi ;;
+    printer) tell "Back to: printer \"${s[name]}\" removed again" "Zurück zu: Drucker \"${s[name]}\" wird wieder entfernt" ;;
+    ip) tell "Back to: ${s[addrs]:-no IP}" "Zurück zu: ${s[addrs]:-keine IP}" ;;
+    nm) if [ "${s[existed]}" = 1 ]; then tell "Back to: profile \"$PROFILE\" as before (${s[addrs]:-automatic}), connection: ${s[active]:-none}" "Zurück zu: Profil \"$PROFILE\" wie vorher (${s[addrs]:-automatisch}), Verbindung: ${s[active]:-keine}"
+        else tell "Back to: remove profile \"$PROFILE\" (wirewalker made it), connection: ${s[active]:-none}" "Zurück zu: Profil \"$PROFILE\" entfernen (von wirewalker angelegt), Verbindung: ${s[active]:-keine}"; fi ;;
   esac
-  yes "Undo it?" || return 0
+  yes "Undo it?" "Rückgängig machen?" || return 0
   PORT=${s[port]}
   local a ok=1
   if [ "${s[mode]}" = printer ]; then
     mv "$file" "${file%.undo}.done"
-    if run_root "$(find_tool lpadmin || echo lpadmin)" -x "${s[name]}"; then good "undone – printer ${s[name]} removed"; return 0; fi
-    problem "could not remove printer ${s[name]} – check in your printer settings"
+    if run_root "$(find_tool lpadmin || echo lpadmin)" -x "${s[name]}"; then good "undone – printer ${s[name]} removed" "rückgängig – Drucker ${s[name]} entfernt"; return 0; fi
+    problem "could not remove printer ${s[name]} – check in your printer settings" "Drucker ${s[name]} ließ sich nicht entfernen – schau in den Druckereinstellungen nach"
     return 1
   fi
   case "${s[mode]}" in
@@ -443,7 +484,7 @@ do_undo() {
       else nmcli device disconnect "$PORT" >/dev/null 2>&1; fi ;;
   esac
   mv "$file" "${file%.undo}.done"
-  if [ "$ok" = 1 ]; then good "undone – $PORT is back as it was"; else problem "undo only partly worked – check with: ip addr show $PORT"; fi
+  if [ "$ok" = 1 ]; then good "undone – $PORT is back as it was" "rückgängig – $PORT ist wieder wie vorher"; else problem "undo only partly worked – check with: ip addr show $PORT" "Rückgängig hat nur teilweise geklappt – prüfen mit: ip addr show $PORT"; fi
 }
 
 # ------------------------------------------------------------------ jobs
@@ -460,7 +501,7 @@ do_scan() {
     PORT=$n
     mine=$(current_ip)
     if [ -z "$mine" ]; then
-      tell "$(describe_port "$n"): no IP – skipped (for unknown IPs use: wirewalker listen)"
+      tell "$(describe_port "$n"): no IP – skipped (for unknown IPs use: wirewalker listen)" "$(describe_port "$n"): keine IP – übersprungen (für unbekannte IPs: wirewalker listen)"
       continue
     fi
     found=$(run_root "$arp" --interface="$n" --localnet --plain --retry=2 2>/dev/null | awk -F'\t' '!seen[$1]++ {print $1, $2}' |
@@ -479,9 +520,9 @@ do_scan() {
       done <<<"$found"
     fi
     {
-      printf '\nNetwork %s on %s\n' "$mine" "$(describe_port "$n")"
-      printf '%-16s %-18s %-28s %s\n' "IP" "MAC" "Maker" "Name"
-      printf '%-16s %-18s %-28s %s\n' "${mine%/*}" "$(cat "/sys/class/net/$n/address")" "← this computer" ""
+      printf '\n%s %s %s %s\n' "$(L "Network" "Netzwerk")" "$mine" "$(L "on" "an")" "$(describe_port "$n")"
+      printf '%-16s %-18s %-28s %s\n' "IP" "MAC" "$(L "Maker" "Hersteller")" "Name"
+      printf '%-16s %-18s %-28s %s\n' "${mine%/*}" "$(cat "/sys/class/net/$n/address")" "$(L "← this computer" "← dieser Computer")" ""
       local ip mac
       [ -n "$found" ] && while read -r ip mac; do
         printf '%-16s %-18s %-28s %s\n' "$ip" "$mac" "$(maker "$mac" | cut -c1-28)" "$(awk -F'\t' -v i="$ip" '$1 == i {print $2; exit}' <<<"$names")"
@@ -489,8 +530,8 @@ do_scan() {
     } | if [ "$PLAIN" = 1 ]; then cat >>"$log"; else tee -a "$log"; fi
   done
   [ "$PLAIN" = 1 ] || echo
-  good "$count other device(s) found. Saved: $log"
-  [ "$count" -eq 0 ] && tell "Nothing? Wrong network, cable not plugged in, or the devices are in another subnet → wirewalker listen"
+  good "$count other device(s) found. Saved: $log" "Andere Geräte gefunden: $count. Gespeichert: $log"
+  [ "$count" -eq 0 ] && tell "Nothing? Wrong network, cable not plugged in, or the devices are in another subnet → wirewalker listen" "Nichts? Falsches Netzwerk, Kabel nicht eingesteckt, oder die Geräte sind in einem anderen Subnetz → wirewalker listen"
   return 0
 }
 
@@ -527,11 +568,11 @@ do_listen() {
   pick_port look
   local names n
   names=$(printf '%s ' "${PORTS[@]}")
-  msg "${B}Listening $LISTEN_SECONDS s on: $names${N}(asks for sudo)"
-  tell "Finds devices that talk on the cable, whatever their IP. Tip: power-cycle the device now, most announce themselves at start."
-  tell "Devices appear as they are heard. Ctrl+C stops early."
+  msg "${B}Listening $LISTEN_SECONDS s on: $names${N}(asks for sudo)" "${B}Lausche $LISTEN_SECONDS s an: $names${N}(fragt nach sudo)"
+  tell "Finds devices that talk on the cable, whatever their IP. Tip: power-cycle the device now, most announce themselves at start." "Findet Geräte, die auf dem Kabel reden, egal mit welcher IP. Tipp: Gerät jetzt aus- und einschalten, die meisten melden sich beim Start."
+  tell "Devices appear as they are heard. Ctrl+C stops early." "Geräte erscheinen, sobald sie gehört werden. Strg+C beendet früher."
   root_ready || exit 1
-  [ "$PLAIN" = 1 ] || printf '\n%-16s %-18s %-12s %s\n' "IP" "MAC" "Network" "Maker"
+  [ "$PLAIN" = 1 ] || printf '\n%-16s %-18s %-12s %s\n' "IP" "MAC" "$(L "Network" "Netzwerk")" "$(L "Maker" "Hersteller")"
   local ip mac net note count=0 src feeder
   local -A seen=()
   exec {src}< <(for n in "${PORTS[@]}"; do listen_port "$n" & done; wait)   # all networks at the same time
@@ -542,24 +583,24 @@ do_listen() {
     seen[$ip $mac $net]=1
     count=$((count + 1))
     if [ "$PLAIN" = 1 ]; then emit device "$ip" "$mac" "$(maker "$mac")" "$note" "$net"   # device ip mac maker note network
-    else printf '%-16s %-18s %-12s %s %s\n' "$ip" "$mac" "$net" "$(maker "$mac")" "$note"; fi
+    else printf '%-16s %-18s %-12s %s %s\n' "$ip" "$mac" "$net" "$(maker "$mac")" "${note:+$(L "$note" "will diese IP – es prüft, ob sie frei ist")}"; fi
   done
   exec {src}<&-
   trap - TERM INT
   if [ "$count" = 0 ]; then
-    problem "nobody talked in $LISTEN_SECONDS s"
-    tell "Cable plugged in? Device powered? Try again and power-cycle the device while listening."
+    problem "nobody talked in $LISTEN_SECONDS s" "in $LISTEN_SECONDS s hat sich niemand gemeldet"
+    tell "Cable plugged in? Device powered? Try again and power-cycle the device while listening." "Kabel eingesteckt? Gerät an? Nochmal versuchen und das Gerät beim Lauschen aus- und einschalten."
     return 0
   fi
   [ "$PLAIN" = 1 ] || echo
-  good "$count device(s) heard"
-  tell "To reach a device: set an IP in its subnet, e.g. device 192.168.0.10 → wirewalker join 192.168.0.10"
+  good "$count device(s) heard" "Gehörte Geräte: $count"
+  tell "To reach a device: set an IP in its subnet, e.g. device 192.168.0.10 → wirewalker join 192.168.0.10" "Um ein Gerät zu erreichen: IP in seinem Subnetz setzen, z. B. Gerät 192.168.0.10 → wirewalker join 192.168.0.10"
 }
 
 set_ip() {   # set_ip 192.168.10.199/24
   local want=$1
-  [[ "$want" == */* ]] || { want="$want/24"; tell "No /prefix given → using /24 (= 255.255.255.0)"; }
-  valid_ip "$want" || { problem "not a valid address: $want (example: 192.168.10.199/24)"; exit 1; }
+  [[ "$want" == */* ]] || { want="$want/24"; tell "No /prefix given → using /24 (= 255.255.255.0)" "Kein /Präfix angegeben → nehme /24 (= 255.255.255.0)"; }
+  valid_ip "$want" || { problem "not a valid address: $want (example: 192.168.10.199/24)" "keine gültige Adresse: $want (Beispiel: 192.168.10.199/24)"; exit 1; }
   pick_port
   snapshot "set $want"
   if nm_manages "$PORT"; then
@@ -571,16 +612,16 @@ set_ip() {   # set_ip 192.168.10.199/24
         ipv4.never-default yes ipv4.dad-timeout 1000 ipv6.method disabled connection.autoconnect no >/dev/null
     fi
     if nmcli connection up "$PROFILE" ifname "$PORT" >/dev/null 2>&1; then
-      good "$PORT now has $want (internet stays on Wi-Fi). Back: wirewalker dhcp · Undo: wirewalker undo"
+      good "$PORT now has $want (internet stays on Wi-Fi). Back: wirewalker dhcp · Undo: wirewalker undo" "$PORT hat jetzt $want (Internet bleibt auf WLAN). Zurück: wirewalker dhcp · Rückgängig: wirewalker undo"
     else
-      problem "could not set $want"
-      tell "Most likely another device on the cable already uses ${want%/*} → pick another IP. Check: wirewalker scan"
+      problem "could not set $want" "$want ließ sich nicht setzen"
+      tell "Most likely another device on the cable already uses ${want%/*} → pick another IP. Check: wirewalker scan" "Wahrscheinlich nutzt ein anderes Gerät am Kabel schon ${want%/*} → andere IP nehmen. Prüfen: wirewalker scan"
       return 1
     fi
   else
-    tell "This cable port is not managed by NetworkManager → temporary IP, gone after unplug or reboot. Asks for sudo."
+    tell "This cable port is not managed by NetworkManager → temporary IP, gone after unplug or reboot. Asks for sudo." "Dieser Kabelanschluss wird nicht von NetworkManager verwaltet → vorübergehende IP, weg nach Abziehen oder Neustart. Fragt nach sudo."
     run_root ip -4 addr flush dev "$PORT" && run_root ip link set "$PORT" up && run_root ip addr add "$want" dev "$PORT" &&
-      good "$PORT now has $want. Back: wirewalker dhcp · Undo: wirewalker undo"
+      good "$PORT now has $want. Back: wirewalker dhcp · Undo: wirewalker undo" "$PORT hat jetzt $want. Zurück: wirewalker dhcp · Rückgängig: wirewalker undo"
   fi
 }
 
@@ -590,9 +631,9 @@ set_dhcp() {
   if nm_manages "$PORT"; then
     nmcli connection down "$PROFILE" >/dev/null 2>&1
     nmcli device connect "$PORT" >/dev/null 2>&1
-    good "$PORT is back on automatic (DHCP)"
+    good "$PORT is back on automatic (DHCP)" "$PORT ist wieder auf automatisch (DHCP)"
   else
-    run_root ip -4 addr flush dev "$PORT" && good "temporary IP removed from $PORT"
+    run_root ip -4 addr flush dev "$PORT" && good "temporary IP removed from $PORT" "vorübergehende IP von $PORT entfernt"
   fi
 }
 
@@ -603,38 +644,39 @@ parse_nmap_ports() {
 
 do_check() {   # do_check IP – alive? which services? web page?
   local ip=${1:-}
-  [ -n "$ip" ] || read -r -p "→ device IP (e.g. 192.168.0.10): " ip
+  [ -n "$ip" ] || read -r -p "$(L "→ device IP (e.g. 192.168.0.10): " "→ Geräte-IP (z. B. 192.168.0.10): ")" ip
   ip=${ip%/*}
-  plain_ip "$ip" || { problem "not a valid IP: $ip"; exit 1; }
+  plain_ip "$ip" || { problem "not a valid IP: $ip" "keine gültige IP: $ip"; exit 1; }
   need ping
   local pg out recv avg
   pg=$(find_tool ping)
-  msg "${B}Device check $ip${N}"
+  msg "${B}Device check $ip${N}" "${B}Gerätetest $ip${N}"
   out=$("$pg" -c 3 -W 1 "$ip" 2>&1)
   recv=$(awk '/packets transmitted/ {for (i = 1; i <= NF; i++) if ($i ~ /^received/) print $(i - 1)}' <<<"$out")
   avg=$(awk -F'/' '/^rtt|^round-trip/ {print $5}' <<<"$out")
   [ "$PLAIN" = 1 ] && emit ping "${recv:-0}" "${avg:-}"
-  if [ "${recv:-0}" -gt 0 ]; then good "alive – answered ${recv}/3 pings (${avg:-?} ms)"
-  else problem "no answer to ping (some devices never answer ping – checking ports anyway)"; fi
+  if [ "${recv:-0}" -gt 0 ]; then good "alive – answered ${recv}/3 pings (${avg:-?} ms)" "lebt – ${recv}/3 Pings beantwortet (${avg:-?} ms)"
+  else problem "no answer to ping (some devices never answer ping – checking ports anyway)" "keine Antwort auf Ping (manche Geräte antworten nie – Ports werden trotzdem geprüft)"; fi
   need nmap
   local list p what open=""
   list=$(tr ' ' '\n' <<<"$CHECK_PORTS" | cut -d'|' -f1 | paste -sd,)
-  tell "Checking $(wc -w <<<"$CHECK_PORTS") common ports, gently…"
+  tell "Checking $(wc -w <<<"$CHECK_PORTS") common ports, gently…" "Prüfe $(wc -w <<<"$CHECK_PORTS") übliche Ports, schonend…"
   open=$("$(find_tool nmap)" -Pn -sT -T3 -p "$list" -oG - "$ip" 2>/dev/null | parse_nmap_ports)
   if [ -z "$open" ]; then
-    problem "no common port open"
-    [ "${recv:-0}" -gt 0 ] || tell "Not reachable. Same subnet? Set an IP in its subnet first (menu 4), or find it with listen (menu 2)."
+    problem "no common port open" "kein üblicher Port offen"
+    [ "${recv:-0}" -gt 0 ] || tell "Not reachable. Same subnet? Set an IP in its subnet first (menu 4), or find it with listen (menu 2)." "Nicht erreichbar. Gleiches Subnetz? Erst eine IP in seinem Subnetz setzen (Menü 4) oder mit Lauschen finden (Menü 2)."
     return
   fi
   while IFS=$'\t' read -r p _; do
     what=$(tr ' ' '\n' <<<"$CHECK_PORTS" | awk -F'|' -v p="$p" '$1 == p {print $2}')
-    good "port $p open – ${what//_/ }"
-    [ "$PLAIN" = 1 ] && emit port "$p" "${what//_/ }"
+    what=${what//_/ }; [ "$WW_LANG" = de ] && what=${what//web page/Webseite}
+    good "port $p open – $what" "Port $p offen – $what"
+    [ "$PLAIN" = 1 ] && emit port "$p" "$what"
   done <<<"$open"
   local url
   for url in $(grep -qx $'80\topen' <<<"$open" && echo "http://$ip") $(grep -qx $'443\topen' <<<"$open" && echo "https://$ip") \
              $(grep -qx $'8080\topen' <<<"$open" && echo "http://$ip:8080"); do
-    tell "Web page: $url"
+    tell "Web page: $url" "Webseite: $url"
     [ "$PLAIN" = 1 ] && emit web "$url"
   done
   return 0
@@ -664,42 +706,58 @@ parse_neighbour() {
     }'
 }
 
+# neighbour_label "Told by" – the labels of parse_neighbour in the user's language (--plain keeps the English ones: data)
+neighbour_label() {
+  [ "$WW_LANG" = de ] || { printf '%s' "$1"; return; }
+  case "$1" in
+    "Port description") printf 'Port-Beschreibung' ;;
+    "Switch IP")        printf 'Switch-IP' ;;
+    "Model")            printf 'Modell' ;;
+    "Told by")          printf 'Gemeldet per' ;;
+    *)                  printf '%s' "$1" ;;
+  esac
+}
+
 do_cable() {
   pick_port wired
   local et out k v
-  msg "${B}Cable check $(describe_port "$PORT")${N}"
+  msg "${B}Cable check $(describe_port "$PORT")${N}" "${B}Kabeltest $(describe_port "$PORT")${N}"
   if et=$(find_tool ethtool) && out=$("$et" "$PORT" 2>/dev/null); then
     k=$(awk -F': ' '/Link detected/ {print $2}' <<<"$out")
-    if [ "$k" = yes ]; then good "link: yes"; else problem "link: no – cable not plugged in, broken, or the other side is off"; fi
+    if [ "$k" = yes ]; then good "link: yes" "Verbindung: ja"; else problem "link: no – cable not plugged in, broken, or the other side is off" "Verbindung: nein – Kabel nicht eingesteckt, kaputt, oder die Gegenseite ist aus"; fi
     [ "$PLAIN" = 1 ] && emit link "$k"
-    v=$(awk -F': ' '/^\s*Speed/ {print $2}' <<<"$out"); [ -n "$v" ] && [ "$k" = yes ] && { tell "Speed: $v"; [ "$PLAIN" = 1 ] && emit speed "$v"; }
+    v=$(awk -F': ' '/^\s*Speed/ {print $2}' <<<"$out"); [ -n "$v" ] && [ "$k" = yes ] && { tell "Speed: $v" "Geschwindigkeit: $v"; [ "$PLAIN" = 1 ] && emit speed "$v"; }
     v=$(awk -F': ' '/^\s*Duplex/ {print $2}' <<<"$out"); [ -n "$v" ] && [ "$k" = yes ] && { tell "Duplex: $v"; [ "$PLAIN" = 1 ] && emit duplex "$v"; }
-    if [ "$v" = Half ] && [ "$k" = yes ]; then tell "Half duplex: often a bad cable or an old switch"; [ "$PLAIN" = 1 ] && emit hint "Half duplex: often a bad cable or an old switch"; fi
+    local hint
+    if [ "$v" = Half ] && [ "$k" = yes ]; then
+      hint=$(L "Half duplex: often a bad cable or an old switch" "Halbduplex: oft schlechtes Kabel oder alter Switch")
+      tell "$hint"; [ "$PLAIN" = 1 ] && emit hint "$hint"
+    fi
     if [[ "$(awk -F': ' '/^\s*Speed/ {print $2}' <<<"$out")" == 10Mb/s ]]; then
-      tell "10 Mbit/s: often a damaged cable (only 2 pairs work) or a very old device"
-      [ "$PLAIN" = 1 ] && emit hint "10 Mbit/s: often a damaged cable (only 2 pairs work) or a very old device"
+      hint=$(L "10 Mbit/s: often a damaged cable (only 2 pairs work) or a very old device" "10 Mbit/s: oft ein beschädigtes Kabel (nur 2 Adernpaare gehen) oder ein sehr altes Gerät")
+      tell "$hint"; [ "$PLAIN" = 1 ] && emit hint "$hint"
     fi
   else
     k=$([ "$(cat "/sys/class/net/$PORT/carrier" 2>/dev/null)" = 1 ] && echo yes || echo no)
-    if [ "$k" = yes ]; then good "link: yes (speed: $(cat "/sys/class/net/$PORT/speed" 2>/dev/null) Mbit/s)"; else problem "link: no"; fi
+    if [ "$k" = yes ]; then good "link: yes (speed: $(cat "/sys/class/net/$PORT/speed" 2>/dev/null) Mbit/s)" "Verbindung: ja (Geschwindigkeit: $(cat "/sys/class/net/$PORT/speed" 2>/dev/null) Mbit/s)"; else problem "link: no" "Verbindung: nein"; fi
     [ "$PLAIN" = 1 ] && emit link "$k"
-    tell "More detail with ethtool: wirewalker setup"
+    tell "More detail with ethtool: wirewalker setup" "Mehr Details mit ethtool: wirewalker setup"
   fi
   [ "$k" = yes ] || return 0
   need tcpdump
   [ "$PLAIN" = 1 ] || echo
   [ "$PLAIN" = 1 ] && emit waiting "$SWITCH_SECONDS"
-  tell "Waiting up to $SWITCH_SECONDS s for the switch to say its name and port (LLDP/CDP)… Ctrl+C to skip."
+  tell "Waiting up to $SWITCH_SECONDS s for the switch to say its name and port (LLDP/CDP)… Ctrl+C to skip." "Warte bis zu $SWITCH_SECONDS s, bis der Switch Name und Port nennt (LLDP/CDP)… Strg+C überspringt."
   root_ready || exit 1
   out=$(run_root timeout "$SWITCH_SECONDS" "$(find_tool tcpdump)" -i "$PORT" -nn -v -s 1500 -c 1 \
     'ether proto 0x88cc or ether dst 01:00:0c:cc:cc:cc' 2>/dev/null)
   if v=$(parse_neighbour <<<"$out"); then
     if [ "$PLAIN" = 1 ]; then while IFS=$'\t' read -r k v; do emit neighbour "$k" "$v"; done <<<"$v"
-    else while IFS=$'\t' read -r k v; do printf '  %-17s %s\n' "$k:" "$v"; done <<<"$v"; fi
+    else while IFS=$'\t' read -r k v; do printf '  %-19s %s\n' "$(neighbour_label "$k"):" "$v"; done <<<"$v"; fi
   else
     [ "$PLAIN" = 1 ] && emit neighbour none ""
-    problem "no switch announced itself"
-    tell "Simple (unmanaged) switches and most devices don't do this – only managed switches (LLDP/CDP on)."
+    problem "no switch announced itself" "kein Switch hat sich gemeldet"
+    tell "Simple (unmanaged) switches and most devices don't do this – only managed switches (LLDP/CDP on)." "Einfache (nicht verwaltete) Switches und die meisten Geräte tun das nicht – nur verwaltete Switches (LLDP/CDP an)."
   fi
 }
 
@@ -722,7 +780,7 @@ do_ports() {
     wd=$(wired_ports | grep -qx "$n" && echo 1 || echo 0)
     nm=$(nm_manages "$n" && echo 1 || echo 0)
     if [ "$PLAIN" = 1 ]; then emit "$n" "$kind" "$cable" "$ipnow" "$ch" "$wd" "$nm"
-    else printf '%s · now: %s\n' "$(describe_port "$n")" "${ipnow:-no IP}"; fi
+    else printf '%s · %s: %s\n' "$(describe_port "$n")" "$(L "now" "jetzt")" "${ipnow:-$(L "no IP" "keine IP")}"; fi
   done
 }
 
@@ -730,13 +788,13 @@ do_ports() {
 do_history() {
   local f=() x k v state
   shopt -s nullglob; f=("$UNDODIR"/*.undo "$UNDODIR"/*.done); shopt -u nullglob
-  [ ${#f[@]} -gt 0 ] || { tell "No IP changes yet."; return 0; }
+  [ ${#f[@]} -gt 0 ] || { tell "No IP changes yet." "Noch keine Änderungen."; return 0; }
   while read -r x; do
     local -A s=()
     while IFS='=' read -r k v; do s[$k]=$v; done <"$x"
     state="done"; [[ "$x" == *.undo ]] && state="undo"
-    if [ "$PLAIN" = 1 ]; then emit "$state" "${s[when]}" "${s[action]}" "${s[port]}"
-    else printf '  %s  %-30s %-14s %s\n' "${s[when]}" "${s[action]}" "${s[port]}" "$([ "$state" = undo ] && echo 'can be undone' || echo 'undone')"; fi
+    if [ "$PLAIN" = 1 ]; then emit "$state" "${s[when]}" "$(action_text "${s[action]}")" "${s[port]}"
+    else printf '  %s  %-30s %-14s %s\n' "${s[when]}" "$(action_text "${s[action]}")" "${s[port]}" "$(if [ "$state" = undo ]; then L "can be undone" "rückgängig machbar"; else L "undone" "rückgängig gemacht"; fi)"; fi
     unset s
   done < <(printf '%s\n' "${f[@]}" | awk -F/ '{print $NF "\t" $0}' | sort -r | cut -f2)
 }
@@ -744,10 +802,10 @@ do_history() {
 # join_ip DEVICE-IP – this computer gets .199 in the device's /24 (.198 if the device itself is .199)
 join_ip() {
   local dev=${1%/*} base last mine
-  plain_ip "$dev" || { problem "not a valid IP: $1"; exit 1; }
+  plain_ip "$dev" || { problem "not a valid IP: $1" "keine gültige IP: $1"; exit 1; }
   base=${dev%.*}; last=${dev##*.}
   mine="$base.199"; [ "$last" = 199 ] && mine="$base.198"
-  tell "Device $dev → this computer gets $mine/24"
+  tell "Device $dev → this computer gets $mine/24" "Gerät $dev → dieser Computer bekommt $mine/24"
   set_ip "$mine/24"
 }
 
@@ -756,16 +814,16 @@ start_gui() {
   local me gui
   me=$(readlink -f "$0")
   gui="$(dirname "$me")/wirewalker-gui"
-  [ -r "$gui" ] || { problem "wirewalker-gui not found next to $me – reinstall with ./install.sh"; exit 1; }
+  [ -r "$gui" ] || { problem "wirewalker-gui not found next to $me – reinstall with ./install.sh" "wirewalker-gui nicht neben $me gefunden – neu installieren mit ./install.sh"; exit 1; }
   if ! gui_ready; then
     if [ -t 0 ]; then
-      problem "the window needs Python + GTK4 + libadwaita"
+      problem "the window needs Python + GTK4 + libadwaita" "das Fenster braucht Python + GTK4 + libadwaita"
       do_setup --gui || exit 1
     elif command -v xdg-terminal-exec >/dev/null; then   # started from the app launcher: install in a terminal, then open
       # shellcheck disable=SC2016  # $0 is meant for the inner bash
       exec xdg-terminal-exec bash -c '"$0" setup --gui && "$0" gui; read -r -p "Enter to close"' "$me"
     else
-      command -v notify-send >/dev/null && notify-send "Wirewalker" "The window needs GTK4 + libadwaita. Run in a terminal: wirewalker setup --gui"
+      command -v notify-send >/dev/null && notify-send "Wirewalker" "$(L "The window needs GTK4 + libadwaita. Run in a terminal: wirewalker setup --gui" "Das Fenster braucht GTK4 + libadwaita. Im Terminal ausführen: wirewalker setup --gui")"
       exit 1
     fi
   fi
@@ -793,77 +851,78 @@ do_printers() {
   need python3
   local helper n ipnow nets=() t
   helper="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/wirewalker-printers"
-  [ -r "$helper" ] || { problem "wirewalker-printers not found next to wirewalker – reinstall with ./install.sh"; exit 1; }
+  [ -r "$helper" ] || { problem "wirewalker-printers not found next to wirewalker – reinstall with ./install.sh" "wirewalker-printers nicht neben wirewalker gefunden – neu installieren mit ./install.sh"; exit 1; }
   for n in $(look_ports); do
     PORT=$n; ipnow=$(current_ip)
     [ -n "$ipnow" ] || continue
     if [ "${ipnow#*/}" -lt "$PRINTER_MIN_PREFIX" ]; then
-      tell "Your network $ipnow ($n) is big – not searched whole. Type a part, e.g. ${ipnow%.*.*}.$(cut -d. -f3 <<<"${ipnow%/*}").0/24"
+      tell "Your network $ipnow ($n) is big – not searched whole. Type a part, e.g. ${ipnow%.*.*}.$(cut -d. -f3 <<<"${ipnow%/*}").0/24" "Dein Netzwerk $ipnow ($n) ist groß – wird nicht ganz durchsucht. Tipp einen Teil ein, z. B. ${ipnow%.*.*}.$(cut -d. -f3 <<<"${ipnow%/*}").0/24"
     else
       nets+=("$ipnow")
     fi
   done
   for t in "$@"; do
-    valid_net "$t" || { problem "not a network: $t (example: 192.168.1.0/24)"; exit 1; }
-    [ "${t#*/}" -ge "$PRINTER_MIN_PREFIX" ] || { problem "$t is too big – max /$PRINTER_MIN_PREFIX (1024 addresses). Scan it in parts."; exit 1; }
-    yes "Search $t for printers? Only search networks you are allowed to – on a customer network, ask first." ||
-      { problem "not searched: $t"; exit 1; }
+    valid_net "$t" || { problem "not a network: $t (example: 192.168.1.0/24)" "kein Netzwerk: $t (Beispiel: 192.168.1.0/24)"; exit 1; }
+    [ "${t#*/}" -ge "$PRINTER_MIN_PREFIX" ] || { problem "$t is too big – max /$PRINTER_MIN_PREFIX (1024 addresses). Scan it in parts." "$t ist zu groß – höchstens /$PRINTER_MIN_PREFIX (1024 Adressen). In Teilen durchsuchen."; exit 1; }
+    yes "Search $t for printers? Only search networks you are allowed to – on a customer network, ask first." "$t nach Druckern durchsuchen? Durchsuche nur Netzwerke, für die du die Erlaubnis hast – im Kundennetz vorher fragen." ||
+      { problem "not searched: $t" "nicht durchsucht: $t"; exit 1; }
     remember_net "$t"
     nets+=("$t")
   done
-  [ ${#nets[@]} -gt 0 ] || { problem "no network to search – no IP here. Type one: wirewalker printers 192.168.1.0/24"; exit 1; }
-  msg "${B}Looking for printers in: ${nets[*]}${N}"
-  tell "Knocks on the printer ports (631, 9100, 515) of every address and asks each printer about itself."
+  [ ${#nets[@]} -gt 0 ] || { problem "no network to search – no IP here. Type one: wirewalker printers 192.168.1.0/24" "kein Netzwerk zum Durchsuchen – hier gibt es keine IP. Tipp eins ein: wirewalker printers 192.168.1.0/24"; exit 1; }
+  msg "${B}Looking for printers in: ${nets[*]}${N}" "${B}Suche Drucker in: ${nets[*]}${N}"
+  tell "Knocks on the printer ports (631, 9100, 515) of every address and asks each printer about itself." "Klopft bei jeder Adresse an die Drucker-Ports (631, 9100, 515) und fragt jeden Drucker nach sich selbst."
   if [ "$PLAIN" = 1 ]; then python3 "$helper" --plain "${nets[@]}"; return; fi
   local rows i=0 f ip ports model name loc colour state uri ann toner queue
   rows=$(python3 "$helper" --plain "${nets[@]}") || exit 1
-  [ -n "$rows" ] || { problem "no printer found"; tell "Printer on? Other network? Type it: wirewalker printers 192.168.1.0/24"; return 0; }
+  [ -n "$rows" ] || { problem "no printer found" "kein Drucker gefunden"; tell "Printer on? Other network? Type it: wirewalker printers 192.168.1.0/24" "Drucker an? Anderes Netzwerk? Tipp es ein: wirewalker printers 192.168.1.0/24"; return 0; }
   echo
   # tabs → \x1f: bash's read joins tabs in a row (empty fields would slide into the next column)
   while IFS=$'\x1f' read -r f ip ports model name loc colour state uri ann toner _ queue; do
     i=$((i + 1))
-    printf '%s%2d  %-15s %s%s\n' "$B" "$i" "$ip" "${model:-model unknown}" "$N"
-    printf '    %s\n' "$(printf '%s · ' "$ports" ${state:+"$state"} ${colour:+"colour: $colour"} | sed 's/ · $//')"
+    printf '%s%2d  %-15s %s%s\n' "$B" "$i" "$ip" "${model:-$(L "model unknown" "Modell unbekannt")}" "$N"
+    case "$colour" in yes) colour=$(L "yes" "ja") ;; no) colour=$(L "no" "nein") ;; esac
+    printf '    %s\n' "$(printf '%s · ' "$ports" ${state:+"$state"} ${colour:+"$(L "colour" "Farbe"): $colour"} | sed 's/ · $//')"
     [ -n "$name$loc" ] && printf '    %s\n' "$(printf '%s · ' ${name:+"$name"} ${loc:+"$loc"} | sed 's/ · $//')"
-    [ -n "$toner" ] && printf '    toner: %s\n' "$(tr ';' '\n' <<<"$toner" | awk -F: '{v = $2 ~ /^[0-9]+$/ ? $2 " %" : ($2 == "some" ? "some left" : "unknown"); printf "%s%s %s", (NR > 1 ? "  " : ""), $1, v}')"
-    printf '    announces itself: %s\n' "$([ "$ann" = yes ] && echo yes || echo 'no – the printer dialog will not show it')"
-    if [ -n "$uri" ]; then printf '    add: wirewalker printer-add %s %s\n' "$uri" "$queue"
-    else printf '    add: needs the maker'"'"'s driver – model unknown (only %s)\n' "$ports"; fi
+    [ -n "$toner" ] && printf '    toner: %s\n' "$(tr ';' '\n' <<<"$toner" | awk -F: -v some="$(L "some left" "noch etwas")" -v unknown="$(L "unknown" "unbekannt")" '{v = $2 ~ /^[0-9]+$/ ? $2 " %" : ($2 == "some" ? some : unknown); printf "%s%s %s", (NR > 1 ? "  " : ""), $1, v}')"
+    printf '    %s: %s\n' "$(L "announces itself" "meldet sich selbst")" "$(if [ "$ann" = yes ]; then L "yes" "ja"; else L "no – the printer dialog will not show it" "nein – der Druckdialog zeigt ihn nicht"; fi)"
+    if [ -n "$uri" ]; then printf '    %s: wirewalker printer-add %s %s\n' "$(L "add" "hinzufügen")" "$uri" "$queue"
+    else printf '    %s (%s)\n' "$(L "add: needs the maker's driver – model unknown" "hinzufügen: braucht den Treiber vom Hersteller – Modell unbekannt")" "$(L "only" "nur") $ports"; fi
   done <<<"${rows//$'\t'/$'\x1f'}"
   echo
-  good "$i printer(s) found"
+  good "$i printer(s) found" "Gefundene Drucker: $i"
   [ -t 0 ] || return 0
   local pick
-  read -r -p "→ add one? number (Enter = no): " pick
+  read -r -p "$(L "→ add one? number (Enter = no): " "→ einen hinzufügen? Nummer (Enter = nein): ")" pick
   [ -n "$pick" ] || return 0
   IFS=$'\x1f' read -r f ip ports model name loc colour state uri ann toner _ queue <<<"$(sed -n "${pick}p" <<<"${rows//$'\t'/$'\x1f'}")"
-  [ -n "${uri:-}" ] || { problem "can't add that one automatically (no IPP – needs the maker's driver)"; return 0; }
+  [ -n "${uri:-}" ] || { problem "can't add that one automatically (no IPP – needs the maker's driver)" "der lässt sich nicht automatisch hinzufügen (kein IPP – braucht den Treiber vom Hersteller)"; return 0; }
   do_printer_add "$uri" "$queue"
 }
 
 # do_printer_add ADDRESS NAME – driverless (IPP Everywhere) via CUPS; saves an undo file afterwards
 do_printer_add() {
   local uri=${1:-} name=${2:-} out lp
-  [[ "$uri" =~ ^ipps?://[0-9.]+(:[0-9]+)?/ ]] || { problem "not a printer address: '$uri' (example: ipp://192.168.1.140/ipp/print)"; exit 1; }
-  [[ "$name" =~ ^[A-Za-z0-9_-]{1,127}$ ]] || { problem "name: letters, digits, _ and - only (example: Kyocera_Office_140)"; exit 1; }
+  [[ "$uri" =~ ^ipps?://[0-9.]+(:[0-9]+)?/ ]] || { problem "not a printer address: '$uri' (example: ipp://192.168.1.140/ipp/print)" "keine Druckadresse: '$uri' (Beispiel: ipp://192.168.1.140/ipp/print)"; exit 1; }
+  [[ "$name" =~ ^[A-Za-z0-9_-]{1,127}$ ]] || { problem "name: letters, digits, _ and - only (example: Kyocera_Office_140)" "Name: nur Buchstaben, Ziffern, _ und - (Beispiel: Kyocera_Buero_140)"; exit 1; }
   need lpadmin
   lp=$(find_tool lpadmin)
-  if command -v lpstat >/dev/null && lpstat -p "$name" >/dev/null 2>&1; then problem "a printer called $name already exists"; exit 1; fi
+  if command -v lpstat >/dev/null && lpstat -p "$name" >/dev/null 2>&1; then problem "a printer called $name already exists" "einen Drucker namens $name gibt es schon"; exit 1; fi
   if ! out=$(run_root "$lp" -p "$name" -E -v "$uri" -m everywhere 2>&1); then
-    problem "could not add $name: ${out:-no answer from CUPS}"
-    tell "Is CUPS running? (systemctl status cups). If it says 'everywhere': the printer can't print without the maker's driver."
+    problem "could not add $name: ${out:-no answer from CUPS}" "$name ließ sich nicht hinzufügen: ${out:-keine Antwort von CUPS}"
+    tell "Is CUPS running? (systemctl status cups). If it says 'everywhere': the printer can't print without the maker's driver." "Läuft CUPS? (systemctl status cups). Steht dort 'everywhere': Der Drucker kann nicht ohne den Treiber vom Hersteller drucken."
     return 1
   fi
   mkdir -p "$UNDODIR"
   printf 'when=%s\nport=printer\naction=add printer %s\nmode=printer\nname=%s\n' "$(date '+%F %H:%M')" "$name" "$name" \
     >"$UNDODIR/$(date +%Y%m%d-%H%M%S-%N)-printer.undo"
-  good "printer $name added. Print a test page from your printer settings. Undo: wirewalker undo"
+  good "printer $name added. Print a test page from your printer settings. Undo: wirewalker undo" "Drucker $name hinzugefügt. Testseite in den Druckereinstellungen drucken. Rückgängig: wirewalker undo"
 }
 
 # ------------------------------------------------------------------ favourites
 
 fav_list() {   # numbered list; returns 1 when empty. --plain: number<TAB>IP/prefix<TAB>name
-  [ -s "$FAVS" ] || { tell "No favourites yet. Add one: wirewalker fav add"; return 1; }
+  [ -s "$FAVS" ] || { tell "No favourites yet. Add one: wirewalker fav add" "Noch keine Favoriten. Einen anlegen: wirewalker fav add"; return 1; }
   if [ "$PLAIN" = 1 ]; then
     grep -v '^\s*\(#\|$\)' "$FAVS" | awk '{ip = $1; $1 = ""; printf "%d\t%s\t%s\n", NR, ip, substr($0, 2)}'
   else
@@ -881,36 +940,36 @@ fav_add() {   # fav_add [IP/prefix name…] – asks when nothing is given
   local ipp=${1:-} name
   [ $# -gt 0 ] && shift
   name="$*"
-  if [ -z "$ipp" ]; then read -r -p "→ IP/prefix (Enter = the cable's current IP): " ipp; fi
+  if [ -z "$ipp" ]; then read -r -p "$(L "→ IP/prefix (Enter = the cable's current IP): " "→ IP/Präfix (Enter = aktuelle IP des Kabels): ")" ipp; fi
   if [ -z "$ipp" ]; then pick_port look; ipp=$(current_ip); fi
   [[ "$ipp" == */* ]] || ipp="$ipp/24"
-  valid_ip "$ipp" || { problem "not a valid address: '$ipp' (example: 192.168.10.199/24)"; exit 1; }
-  [ -n "$name" ] || read -r -p "→ name (e.g. MPI Astro ASi EG): " name
-  [ -n "$name" ] || { problem "a name is needed"; exit 1; }
+  valid_ip "$ipp" || { problem "not a valid address: '$ipp' (example: 192.168.10.199/24)" "keine gültige Adresse: '$ipp' (Beispiel: 192.168.10.199/24)"; exit 1; }
+  [ -n "$name" ] || read -r -p "$(L "→ name (e.g. MPI Astro ASi EG): " "→ Name (z. B. MPI Astro ASi EG): ")" name
+  [ -n "$name" ] || { problem "a name is needed" "ein Name fehlt"; exit 1; }
   mkdir -p "${FAVS%/*}"
   [ -e "$FAVS" ] || printf '# wirewalker favourites: IP/prefix, then a name. Edit freely.\n' >"$FAVS"
   printf '%s  %s\n' "$ipp" "$name" >>"$FAVS"
-  good "saved: $ipp  $name"
+  good "saved: $ipp  $name" "gespeichert: $ipp  $name"
 }
 
 fav_del() {   # fav_del NUMBER – removes one favourite; the old file is kept as favourites.bak
   local n=${1:-}
-  [[ "$n" =~ ^[0-9]+$ ]] || { problem "wirewalker fav del <number>"; exit 1; }
-  [ -s "$FAVS" ] || { problem "no favourites"; exit 1; }
+  [[ "$n" =~ ^[0-9]+$ ]] || { problem "wirewalker fav del <number>" "wirewalker fav del <Nummer>"; exit 1; }
+  [ -s "$FAVS" ] || { problem "no favourites" "keine Favoriten"; exit 1; }
   local line
   line=$(grep -v '^\s*\(#\|$\)' "$FAVS" | sed -n "${n}p")
-  [ -n "$line" ] || { problem "no favourite number $n"; exit 1; }
+  [ -n "$line" ] || { problem "no favourite number $n" "keinen Favoriten Nummer $n"; exit 1; }
   cp "$FAVS" "$FAVS.bak"
   awk -v n="$n" '/^[ \t]*(#|$)/ {print; next} {c++} c != n {print}' "$FAVS.bak" >"$FAVS"
-  good "removed: $line  (old list kept: $FAVS.bak)"
+  good "removed: $line  (old list kept: $FAVS.bak)" "entfernt: $line  (alte Liste aufbewahrt: $FAVS.bak)"
 }
 
 pick_fav_and_set() {
   fav_list || return
   local a ipp
-  read -r -p "→ number: " a
+  read -r -p "$(L "→ number: " "→ Nummer: ")" a
   ipp=$(fav_get "$a")
-  [ -n "$ipp" ] || { problem "no such favourite"; return; }
+  [ -n "$ipp" ] || { problem "no such favourite" "diesen Favoriten gibt es nicht"; return; }
   set_ip "$ipp"
 }
 
@@ -920,49 +979,95 @@ menu() {
   local a n miss
   mapfile -t miss < <(missing_tools)
   if [ ${#miss[@]} -gt 0 ]; then
-    printf '\n%s%d of %d tools missing:%s %s\n' "$B" "${#miss[@]}" "$(wc -l <<<"$TOOLS")" "$N" "${miss[*]}"
-    yes "Install them all now (one go)?" && (do_setup)
+    printf '\n%s%d %s %d %s:%s %s\n' "$B" "${#miss[@]}" "$(L "of" "von")" "$(wc -l <<<"$TOOLS")" "$(L "tools missing" "Programmen fehlen")" "$N" "${miss[*]}"
+    yes "Install them all now (one go)?" "Jetzt alle installieren (in einem Rutsch)?" && (do_setup)
   fi
   while true; do
     printf '\n%swirewalker %s%s\n' "$B" "$VERSION" "$N"
     for n in $(look_ports); do
       PORT=$n
-      printf '  %s· %s · now: %s%s\n' "$D" "$(describe_port "$n")" "$(current_ip || true)" "$N"
+      printf '  %s· %s · %s: %s%s\n' "$D" "$(describe_port "$n")" "$(L "now" "jetzt")" "$(current_ip || true)" "$N"
     done
-    printf '%s FIND%s\n' "$D" "$N"
-    tell "1  Scan: who is on this network? (IP + maker + name)"
-    tell "2  Listen: find devices with an UNKNOWN IP (30 s)"
-    tell "p  Printers: find printers, also silent ones and in other networks"
-    printf '%s CONNECT%s\n' "$D" "$N"
-    tell "3  Set IP from favourites"
-    tell "4  Set IP by hand"
-    tell "5  Back to automatic (DHCP)"
-    tell "6  Save an IP as favourite"
-    printf '%s CHECK%s\n' "$D" "$N"
-    tell "7  Device check: alive? open ports? web page?"
-    tell "8  Cable check: link, speed, which switch port?"
-    printf '%s MORE%s\n' "$D" "$N"
-    tell "u  Undo last change"
-    tell "t  Tools: what wirewalker uses, what is installed"
-    tell "q  Quit"
+    printf '%s %s%s\n' "$D" "$(L "FIND" "FINDEN")" "$N"
+    tell "1  Scan: who is on this network? (IP + maker + name)" "1  Suchen: Wer ist in diesem Netzwerk? (IP + Hersteller + Name)"
+    tell "2  Listen: find devices with an UNKNOWN IP (30 s)" "2  Lauschen: Geräte mit UNBEKANNTER IP finden (30 s)"
+    tell "p  Printers: find printers, also silent ones and in other networks" "p  Drucker: Drucker finden, auch stille und in anderen Netzwerken"
+    printf '%s %s%s\n' "$D" "$(L "CONNECT" "VERBINDEN")" "$N"
+    tell "3  Set IP from favourites" "3  IP aus Favoriten setzen"
+    tell "4  Set IP by hand" "4  IP von Hand setzen"
+    tell "5  Back to automatic (DHCP)" "5  Zurück auf automatisch (DHCP)"
+    tell "6  Save an IP as favourite" "6  IP als Favorit speichern"
+    printf '%s %s%s\n' "$D" "$(L "CHECK" "PRÜFEN")" "$N"
+    tell "7  Device check: alive? open ports? web page?" "7  Gerätetest: lebt es? offene Ports? Webseite?"
+    tell "8  Cable check: link, speed, which switch port?" "8  Kabeltest: Verbindung, Geschwindigkeit, welcher Switch-Port?"
+    printf '%s %s%s\n' "$D" "$(L "MORE" "MEHR")" "$N"
+    tell "u  Undo last change" "u  Letzte Änderung rückgängig"
+    tell "t  Tools: what wirewalker uses, what is installed" "t  Programme: was wirewalker nutzt, was installiert ist"
+    tell "q  Quit" "q  Beenden"
     read -r -p "→ " a
     case "$a" in
       1) (do_scan) ;;
       2) (do_listen) ;;
       3) (pick_fav_and_set) ;;
-      4) read -r -p "→ IP/prefix (e.g. 192.168.10.199/24): " a; (set_ip "$a") ;;
+      4) read -r -p "$(L "→ IP/prefix (e.g. 192.168.10.199/24): " "→ IP/Präfix (z. B. 192.168.10.199/24): ")" a; (set_ip "$a") ;;
       5) (set_dhcp) ;;
       6) (fav_add) ;;
       7) (do_check) ;;
       8) (do_cable) ;;
-      p | P) read -r -p "→ other network too? e.g. 192.168.1.0/24 (Enter = only yours$([ -s "$RECENT_NETS" ] && echo ", recent: $(head -3 "$RECENT_NETS" | paste -sd' ')")): " a
+      p | P) read -r -p "$(L "→ other network too? e.g. 192.168.1.0/24 (Enter = only yours" "→ auch ein anderes Netzwerk? z. B. 192.168.1.0/24 (Enter = nur deine")$([ -s "$RECENT_NETS" ] && echo ", $(L "recent" "zuletzt"): $(head -3 "$RECENT_NETS" | paste -sd' ')")): " a
              if [ -n "$a" ]; then (do_printers "$a"); else (do_printers); fi ;;
       u | U) (do_undo) ;;
-      t | T) (do_tools; echo; yes "Install missing ones now?" && do_setup) ;;
+      t | T) (do_tools; echo; yes "Install missing ones now?" "Fehlende jetzt installieren?" && do_setup) ;;
       q | Q | "") return ;;
-      *) problem "1–8, p, u, t or q" ;;
+      *) problem "1–8, p, u, t or q" "1–8, p, u, t oder q" ;;
     esac
   done
+}
+
+# ------------------------------------------------------------------ help
+# show_help [commands] – English: the comment at the top of this file. German: the text below.
+# A new command goes into BOTH (the test compares the command names).
+show_help() {
+  if [ "$WW_LANG" != de ]; then
+    if [ "${1:-}" = commands ]; then sed -n '5,22p' "$0"; else sed -n '2,35p' "$0"; fi | sed 's/^# \{0,1\}//'
+    return
+  fi
+  [ "${1:-}" = commands ] || printf '%s\n%s\n\n' "Wirewalker – läuft das Kabel ab und sagt dir, was dran hängt. Für die Arbeit vor Ort: Geräte finden, feste IP setzen, Kabel und Gerät prüfen." "https://github.com/4Narkis/wirewalker · MIT-Lizenz"
+  cat <<'DE'
+  wirewalker              Menü (alles hier unten, per Nummer)
+  wirewalker scan         Wer ist in diesem Netzwerk? IP + MAC + Hersteller + Name
+  wirewalker listen       Geräte mit UNBEKANNTER IP finden (lauscht 30 s, braucht keine IP)
+  wirewalker set X        feste IP setzen. X = 192.168.10.199/24 oder Favorit (Nummer/Name)
+  wirewalker dhcp         zurück auf automatisch
+  wirewalker check IP     Gerätetest: lebt es? offene Ports? Webseite?
+  wirewalker cable        Kabeltest: Verbindung, Geschwindigkeit, welcher Switch und Port
+  wirewalker printers [NETZ]  Drucker finden, auch stille und in anderen Netzwerken (NETZ = 192.168.1.0/24)
+  wirewalker printer-add ADRESSE NAME   gefundenen Drucker hinzufügen (ohne Treiber); Rückgängig entfernt ihn wieder
+  wirewalker undo         letzte Änderung rückgängig – IP oder hinzugefügter Drucker (Schritt für Schritt, beliebig weit)
+  wirewalker fav          Favoriten anzeigen
+  wirewalker fav add      IP als Favorit speichern
+  wirewalker tools        welche Programme wirewalker nutzt und welche installiert sind
+  wirewalker setup        alle fehlenden Programme in einem Rutsch installieren
+  wirewalker join IP      diesem Computer eine freie IP im Subnetz eines Geräts geben (Gerät .10 → du .199)
+  wirewalker history      Liste der Änderungen (was Rückgängig zurückholen kann)
+  wirewalker gui          das Fenster öffnen
+  wirewalker --version    Version anzeigen
+DE
+  [ "${1:-}" = commands ] && return
+  cat <<'DE'
+
+Für das Fenster und Skripte: --plain (Daten mit Tab getrennt auf stdout, Meldungen auf stderr, fragt nie),
+  --yes (mit Ja antworten), --port NAME (oder ALL bei scan/listen), --seconds N (Lauschzeit).
+Sprache: WIREWALKER_LANG=de oder en. Sonst gilt die Sprache des Fensters, dann die des Systems.
+
+Kabel von NetworkManager verwaltet → Profil "Direct cable" (bleibt bis "wirewalker dhcp").
+Kabel nicht von NetworkManager verwaltet → vorübergehende IP, weg nach Abziehen/Neustart.
+Fasst nie WLAN, Bridges oder deren Kabel an. Internet bleibt, wo es ist (es wird kein Gateway gesetzt).
+Jede Änderung speichert vorher den alten Stand → "wirewalker undo" stellt ihn wieder her.
+
+Favoriten: ~/.config/wirewalker/favourites – einer pro Zeile: IP/Präfix, dann ein Name.
+Suchergebnisse: ~/.local/state/wirewalker/ – eine Datei pro Suche, für die Dokumentation vor Ort.
+DE
 }
 
 # ------------------------------------------------------------------ commands
@@ -983,9 +1088,9 @@ main() {
     "")              menu ;;
     scan)            do_scan ;;
     listen)          do_listen ;;
-    set)             [ -n "${2:-}" ] || { problem "wirewalker set 192.168.10.199/24  or  wirewalker set <favourite number/name>"; exit 1; }
+    set)             [ -n "${2:-}" ] || { problem "wirewalker set 192.168.10.199/24  or  wirewalker set <favourite number/name>" "wirewalker set 192.168.10.199/24  oder  wirewalker set <Favorit Nummer/Name>"; exit 1; }
                      if valid_ip "$2" || plain_ip "$2"; then set_ip "$2"
-                     else ipp=$(fav_get "$2"); [ -n "$ipp" ] || { problem "no favourite matches '$2'"; exit 1; }; set_ip "$ipp"; fi ;;
+                     else ipp=$(fav_get "$2"); [ -n "$ipp" ] || { problem "no favourite matches '$2'" "kein Favorit passt zu '$2'"; exit 1; }; set_ip "$ipp"; fi ;;
     dhcp | off)      set_dhcp ;;
     check)           do_check "${2:-}" ;;
     cable)           do_cable ;;
@@ -995,13 +1100,13 @@ main() {
     fav)             case "${2:-}" in add) shift 2; fav_add "$@" ;; del) fav_del "${3:-}" ;; *) fav_list ;; esac ;;
     tools)           do_tools "${2:-}" ;;
     setup)           do_setup "${2:-}" ;;
-    join)            [ -n "${2:-}" ] || { problem "wirewalker join 192.168.0.10  (the device's IP)"; exit 1; }; join_ip "$2" ;;
+    join)            [ -n "${2:-}" ] || { problem "wirewalker join 192.168.0.10  (the device's IP)" "wirewalker join 192.168.0.10  (die IP des Geräts)"; exit 1; }; join_ip "$2" ;;
     ports)           do_ports ;;
     history)         do_history ;;
     gui)             shift; start_gui "$@" ;;
     -v | --version)  echo "wirewalker $VERSION" ;;
-    -h | --help | help) sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//' ;;
-    *)               problem "unknown: $1"; sed -n '5,22p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+    -h | --help | help) show_help ;;
+    *)               problem "unknown: $1" "unbekannt: $1"; show_help commands; exit 1 ;;
   esac
 }
 

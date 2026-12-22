@@ -23,7 +23,7 @@ It follows your system's light or dark style.
 <details><summary>Terminal menu (<code>wirewalker</code>)</summary>
 
 ```text
-wirewalker 0.5.0
+wirewalker 0.5.1
   · enx00e04c680123 (USB adapter, cable plugged in) · now: 192.168.10.199/24
  FIND
   1  Scan: who is on this network? (IP + maker + name)
@@ -55,7 +55,7 @@ wirewalker 0.5.0
 | **Is my cable OK?** | Link, speed (explains 10/100 Mbit), switch name and port. |
 | **Undo my last change** | Shows the last change and puts it back. |
 
-Every guide has **Copy for IT**: the result as text, ready for an e-mail or chat. Search understands German and English words ("drucker", "kabel langsam", "SPS"). Language: menu → Deutsch / English.
+Every guide has **Copy for IT**: the result as text, ready for an e-mail or chat. Search understands German and English words ("drucker", "kabel langsam", "SPS"). Language: menu → Deutsch / English. The window and the terminal follow the same choice; for the terminal alone: `WIREWALKER_LANG=de wirewalker`.
 
 ## What it does
 
@@ -159,7 +159,7 @@ Requirements: Linux, Bash. Everything else: `wirewalker setup` (and `wirewalker 
 
 ## Kurz auf Deutsch
 
-Für die Baustelle: Geräte am Kabel finden (auch mit unbekannter IP), feste IP mit einem Tastendruck setzen, Favoriten pro Anlage, Gerät und Kabel prüfen (welcher Switch-Port?), jede Änderung rückgängig machen. Mit Fenster (hell/dunkel wie dein System) oder Terminal-Menü. `./install.sh`, dann **Wirewalker** im App-Starter.
+Für die Baustelle: Geräte am Kabel finden (auch mit unbekannter IP), feste IP mit einem Tastendruck setzen, Favoriten pro Anlage, Gerät und Kabel prüfen (welcher Switch-Port?), jede Änderung rückgängig machen. Mit Fenster (hell/dunkel wie dein System) oder Terminal-Menü. `./install.sh`, dann **Wirewalker** im App-Starter. Fenster und Terminal sprechen Deutsch, wenn dein System auf Deutsch steht (oder: Menü → Deutsch).
 
 ## Support
 
