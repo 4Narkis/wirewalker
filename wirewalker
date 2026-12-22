@@ -9,7 +9,9 @@
 #   wirewalker dhcp         back to automatic
 #   wirewalker check IP     device check: alive? open ports? web page?
 #   wirewalker cable        cable check: link, speed, which switch and port
-#   wirewalker printers [NET]  find printers, also silent ones and ones in other networks (NET = 192.168.1.0/24)
+#   wirewalker internet     internet doesn't work? checks step by step: connection, address, router, internet, names
+#   wirewalker slow         network is slow? checks: connection quality, lost pings, same IP twice, two DHCP servers, broadcast storm
+#   wirewalker printers [NET]  find printers: on USB, already set up, in your networks, also silent ones and in other networks (NET = 192.168.1.0/24)
 #   wirewalker printer-add ADDRESS NAME   add a found printer (driverless); undo removes it again
 #   wirewalker undo         undo the last change – IP or added printer (step by step, as far back as you like)
 #   wirewalker fav          list favourites
@@ -35,7 +37,7 @@
 # HOW THIS IS BUILT: settings, the tool list, language (every text English + German), small helpers, one function per job, the command list at the bottom.
 
 set -u
-VERSION="0.5.1"
+VERSION="0.6.0"
 
 # ------------------------------------------------------------------ settings
 PROFILE="Direct cable"                                   # NetworkManager profile name
@@ -70,6 +72,20 @@ suse|python3 python3-gobject typelib-1_0-Gtk-4_0 typelib-1_0-Adw-1"
 RECENT_NETS="${XDG_CONFIG_HOME:-$HOME/.config}/wirewalker/printer-networks"   # networks you typed for the printer search, newest first
 RECENT_MAX=8                                             # how many typed networks are remembered
 PRINTER_MIN_PREFIX=22                                    # own networks bigger than /22 are not searched whole (gentle) → type a part
+USB_SYS="${WIREWALKER_USB_SYS:-/sys/bus/usb/devices}"    # where Linux lists USB devices (the tests point this at a fake folder)
+
+# "Internet doesn't work" – who is asked. Only pings / a connection attempt and one name lookup; nothing about you is sent.
+INTERNET_IPS="${WIREWALKER_INTERNET_IPS:-9.9.9.9 1.1.1.1}"   # public servers (Quad9, Cloudflare); one answer is enough. Space-separated IPs
+DNS_NAME="${WIREWALKER_DNS_NAME:-example.com}"           # the name that is looked up (example.com is reserved for tests, RFC 2606)
+
+# "Network is slow" – from when on something counts as a problem
+SLOW_PINGS=20                                            # pings to the router, 5 per second
+SLOW_LOSS_BAD=5                                          # % of pings lost: below = warning, from here = problem
+SLOW_PING_WARN_MS=20                                     # average answer time of the router in ms; healthy cable < 5, Wi-Fi < 20
+SLOW_WIFI_WARN_DBM=-70                                   # Wi-Fi signal in dBm; weaker (more negative) than this = too far from the access point
+BROADCAST_SECONDS=5                                      # how long packets "to everybody" are counted
+BROADCAST_WARN_PPS=100                                   # such packets per second: a normal office has < 50
+BROADCAST_BAD_PPS=1000                                   # from here it is a storm – usually a cable loop
 
 SETTINGS="${XDG_CONFIG_HOME:-$HOME/.config}/wirewalker/settings"   # the window saves the language here (language=de)
 
@@ -107,6 +123,23 @@ emit()    { local IFS=$'\t'; printf '%s\n' "$*"; }   # one tab-separated data li
 yes()     { [ "${ASSUME_YES:-0}" = 1 ] && return 0; [ "$PLAIN" = 1 ] && return 1; local a; read -r -p "→ $(L "$@") $(L "[y/n]" "[j/n]") " a; [[ "$a" =~ ^[yYjJ] ]]; }
 
 # ------------------------------------------------------------------ helpers
+
+# st ID STATE "English" "Deutsch" [DATA…] – one result of a guided check (internet, slow).
+#   ID = guide.step (internet.router), STATE = ok | bad | warn | info, optionally with a variant: warn-late.
+#   Terminal: a ✓ / ✗ / ! line. --plain: step<TAB>ID<TAB>STATE<TAB>DATA… – the window shows its own text for it
+#   (guides.json: ID.title and ID.STATE, DATA fills {a} {b} {c}). The test checks that every ID/STATE used here has one.
+st() {
+  local id=$1 state=$2 en=$3 de=$4
+  shift 4
+  if [ "$PLAIN" = 1 ]; then emit step "$id" "$state" "$@"; return 0; fi
+  case "$state" in
+    ok)   good "$en" "$de" ;;
+    bad)  problem "$en" "$de" ;;
+    info*) tell "$en" "$de" ;;
+    *)    msg "${B}!${N} $en" "${B}!${N} $de" ;;
+  esac
+}
+st_begin() { [ "$PLAIN" = 1 ] && emit begin "$1"; return 0; }   # the window shows the step as "working" from now
 
 # run_root CMD… – run as root: directly when we are root (containers), else with sudo.
 # The window sets SUDO_ASKPASS → sudo -A asks the window for the password instead of the terminal.
@@ -846,12 +879,66 @@ remember_net() {   # newest first, no doubles, at most RECENT_MAX
 }
 
 # do_printers [NETWORK…] – your own networks + the ones you type (asks first: could be a customer network)
+# usb_printers – one line per printer on a USB cable: name<TAB>serial number.
+# Read from /sys (no program, no root needed). USB interface class 07 = printer (USB-IF class codes).
+usb_printers() {
+  local i dev had=" " maker product
+  for i in "$USB_SYS"/*:*; do
+    [ "$(cat "$i/bInterfaceClass" 2>/dev/null)" = 07 ] || continue
+    dev=${i%:*}
+    case "$had" in *" $dev "*) continue ;; esac     # a printer with scanner has several interfaces → once
+    had+="$dev "
+    maker=$(cat "$dev/manufacturer" 2>/dev/null); product=$(cat "$dev/product" 2>/dev/null)
+    case "$product" in "$maker"*) maker="" ;; esac  # "Brother" + "Brother QL-800" → not twice
+    product="${maker:+$maker }$product"
+    printf '%s\t%s\n' "${product:-$(L "USB printer" "USB-Drucker")}" "$(cat "$dev/serial" 2>/dev/null)"
+  done
+}
+
+# known_printers – the printers already set up on this computer (CUPS): name<TAB>address
+known_printers() {
+  command -v lpstat >/dev/null || return 0
+  LC_ALL=C lpstat -v 2>/dev/null | sed -n 's/^device for \(.*\): \(.*\)$/\1\t\2/p'
+}
+
+# local_printers – shows USB printers (set up or not) and the set-up printers. Returns 0 when it found any.
+# --plain: usb<TAB>name<TAB>queue (queue empty = not set up yet)  and  known<TAB>queue<TAB>address
+local_printers() {
+  local known name serial queue q u low found=1
+  known=$(known_printers)
+  while IFS=$'\t' read -r name serial; do
+    [ -n "$name" ] || continue
+    found=0; queue=""
+    while IFS=$'\t' read -r q u; do
+      [ -n "$u" ] || continue
+      low=${u,,}; low=${low//%20/ }; low=${low//_/ }
+      # the address of a USB printer carries its serial number or its model name (usb://Brother/QL-800?serial=…)
+      if { [ -n "$serial" ] && [[ "$low" == *"${serial,,}"* ]]; } || [[ "$low" == *"${name##* }"* && "$low" == *usb* ]] || [[ "$low" == *"${name,,}"* ]]; then queue=$q; break; fi
+    done <<<"$known"
+    if [ "$PLAIN" = 1 ]; then emit usb "$name" "$queue"
+    elif [ -n "$queue" ]; then
+      good "USB printer: $name – connected by USB cable, set up as \"$queue\"" "USB-Drucker: $name – per USB-Kabel angeschlossen, eingerichtet als \"$queue\""
+    else
+      msg "${B}!${N} USB printer: $name – connected by USB cable, but not set up for printing yet" "${B}!${N} USB-Drucker: $name – per USB-Kabel angeschlossen, aber noch nicht zum Drucken eingerichtet"
+      tell "Add it in your printer settings. USB printers usually need the maker's driver." "Füg ihn in den Druckereinstellungen hinzu. USB-Drucker brauchen meist den Treiber vom Hersteller."
+    fi
+  done < <(usb_printers)
+  while IFS=$'\t' read -r q u; do
+    [ -n "$q" ] || continue
+    found=0
+    if [ "$PLAIN" = 1 ]; then emit known "$q" "$u"; else tell "Already set up on this computer: $q ($u)" "Schon auf diesem Computer eingerichtet: $q ($u)"; fi
+  done <<<"$known"
+  return $found
+}
+
 do_printers() {
   if [ "${1:-}" = recent ]; then [ -f "$RECENT_NETS" ] && cat "$RECENT_NETS"; return 0; fi
   need python3
   local helper n ipnow nets=() t
   helper="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/wirewalker-printers"
   [ -r "$helper" ] || { problem "wirewalker-printers not found next to wirewalker – reinstall with ./install.sh" "wirewalker-printers nicht neben wirewalker gefunden – neu installieren mit ./install.sh"; exit 1; }
+  local local_found=0
+  local_printers && local_found=1          # USB printers and the ones already set up – no network needed
   for n in $(look_ports); do
     PORT=$n; ipnow=$(current_ip)
     [ -n "$ipnow" ] || continue
@@ -869,12 +956,14 @@ do_printers() {
     remember_net "$t"
     nets+=("$t")
   done
+  [ ${#nets[@]} -gt 0 ] || [ "$local_found" = 0 ] || return 0
   [ ${#nets[@]} -gt 0 ] || { problem "no network to search – no IP here. Type one: wirewalker printers 192.168.1.0/24" "kein Netzwerk zum Durchsuchen – hier gibt es keine IP. Tipp eins ein: wirewalker printers 192.168.1.0/24"; exit 1; }
   msg "${B}Looking for printers in: ${nets[*]}${N}" "${B}Suche Drucker in: ${nets[*]}${N}"
   tell "Knocks on the printer ports (631, 9100, 515) of every address and asks each printer about itself." "Klopft bei jeder Adresse an die Drucker-Ports (631, 9100, 515) und fragt jeden Drucker nach sich selbst."
   if [ "$PLAIN" = 1 ]; then python3 "$helper" --plain "${nets[@]}"; return; fi
   local rows i=0 f ip ports model name loc colour state uri ann toner queue
   rows=$(python3 "$helper" --plain "${nets[@]}") || exit 1
+  [ -n "$rows" ] || [ "$local_found" = 0 ] || { tell "No printer found in the network." "Im Netzwerk wurde kein Drucker gefunden."; return 0; }
   [ -n "$rows" ] || { problem "no printer found" "kein Drucker gefunden"; tell "Printer on? Other network? Type it: wirewalker printers 192.168.1.0/24" "Drucker an? Anderes Netzwerk? Tipp es ein: wirewalker printers 192.168.1.0/24"; return 0; }
   echo
   # tabs → \x1f: bash's read joins tabs in a row (empty fields would slide into the next column)
@@ -917,6 +1006,169 @@ do_printer_add() {
   printf 'when=%s\nport=printer\naction=add printer %s\nmode=printer\nname=%s\n' "$(date '+%F %H:%M')" "$name" "$name" \
     >"$UNDODIR/$(date +%Y%m%d-%H%M%S-%N)-printer.undo"
   good "printer $name added. Print a test page from your printer settings. Undo: wirewalker undo" "Drucker $name hinzugefügt. Testseite in den Druckereinstellungen drucken. Rückgängig: wirewalker undo"
+}
+
+# ------------------------------------------------------------------ guided checks: internet, slow
+# default_route – prints "router|port" of the way to the internet (empty when there is none)
+default_route() {
+  [ -n "${WIREWALKER_ROUTE:-}" ] && { echo "$WIREWALKER_ROUTE"; return; }   # the tests set this
+  ip -4 route show default 2>/dev/null | awk '{g = ""; d = ""; for (i = 1; i < NF; i++) { if ($i == "via") g = $(i + 1); if ($i == "dev") d = $(i + 1) } print g "|" d; exit}'
+}
+
+# ping_stats – reads ping's output, prints: sent received average-ms max-ms
+ping_stats() { awk '/packets transmitted/ {s = $1; r = $4} /min\/avg\/max/ {split($4, a, "/"); avg = a[2]; max = a[3]} END {print s + 0, r + 0, (avg == "" ? "-" : avg), (max == "" ? "-" : max)}'; }
+
+# do_internet – "the internet doesn't work": walks from this computer outwards and stops explaining where it breaks.
+do_internet() {
+  local gw dev n linked="" ipnow sent recv avg max t reached="" servers bad=0
+  IFS='|' read -r gw dev < <(default_route)
+  [ "$PLAIN" = 1 ] || msg "${B}Internet check${N}" "${B}Internet-Test${N}"
+
+  st_begin internet.link
+  if [ -z "$dev" ]; then                                 # no way out: is anything connected at all?
+    for n in $(look_ports); do [ "$(cat "/sys/class/net/$n/carrier" 2>/dev/null)" = 1 ] && { linked=$n; break; }; done
+    if [ -z "$linked" ]; then
+      st internet.link bad "not connected: no network cable plugged in and no Wi-Fi" "nicht verbunden: kein Netzwerkkabel eingesteckt und kein WLAN"
+      [ "$PLAIN" = 1 ] || tell "Plug the cable in (both ends, until it clicks) or connect to your Wi-Fi. Then run this again." "Kabel einstecken (beide Enden, bis es klickt) oder mit dem WLAN verbinden. Dann nochmal starten."
+      return 1
+    fi
+    dev=$linked
+  fi
+  st internet.link ok "connected: $(describe_port "$dev")" "verbunden: $(describe_port "$dev")" "$(describe_port "$dev")"
+
+  st_begin internet.address
+  PORT=$dev; ipnow=$(current_ip)
+  case "$ipnow" in
+    "" | 169.254.*)
+      st internet.address bad "no address: the router gave this computer none" "keine Adresse: der Router hat diesem Computer keine gegeben"
+      [ "$PLAIN" = 1 ] || tell "Is the router on? Pull the cable out and plug it in again (or switch Wi-Fi off and on). If others have the same problem: restart the router." "Ist der Router an? Kabel ziehen und wieder einstecken (oder WLAN aus und an). Haben andere das gleiche Problem: Router neu starten."
+      return 1 ;;
+  esac
+  st internet.address ok "address: $ipnow" "Adresse: $ipnow" "$ipnow"
+
+  st_begin internet.router
+  if [ -z "$gw" ]; then
+    st internet.router bad-none "this computer knows no router (no way out of this network)" "dieser Computer kennt keinen Router (kein Weg aus diesem Netzwerk)"
+    [ "$PLAIN" = 1 ] || tell "Fixed IP set by hand? Then the gateway is missing. Back to automatic: wirewalker dhcp" "Feste IP von Hand gesetzt? Dann fehlt das Gateway. Zurück auf automatisch: wirewalker dhcp"
+    return 1
+  fi
+  read -r sent recv avg max < <(ping -c 3 -W 1 "$gw" 2>/dev/null | ping_stats)
+  if [ "${recv:-0}" -gt 0 ]; then st internet.router ok "router $gw answers ($avg ms)" "Router $gw antwortet ($avg ms)" "$gw" "$avg"
+  else bad=1; st internet.router bad "router $gw does not answer" "Router $gw antwortet nicht" "$gw"; fi
+
+  st_begin internet.internet
+  for t in $INTERNET_IPS; do
+    if ping -c 2 -W 2 "$t" >/dev/null 2>&1 || timeout 3 bash -c "exec 3<>/dev/tcp/$t/443" 2>/dev/null; then reached=$t; break; fi
+  done
+  if [ -n "$reached" ]; then st internet.internet ok "the internet is reachable ($reached answers)" "das Internet ist erreichbar ($reached antwortet)" "$reached"
+  else
+    if [ "$bad" = 1 ]; then st internet.internet bad-router "the internet is not reachable (no answer from: $INTERNET_IPS)" "das Internet ist nicht erreichbar (keine Antwort von: $INTERNET_IPS)" "$INTERNET_IPS"
+    else st internet.internet bad "the internet is not reachable (no answer from: $INTERNET_IPS)" "das Internet ist nicht erreichbar (keine Antwort von: $INTERNET_IPS)" "$INTERNET_IPS"; fi
+    if [ "$PLAIN" != 1 ]; then
+      if [ "$bad" = 1 ]; then tell "The router itself does not answer → restart the router, check its cable." "Der Router selbst antwortet nicht → Router neu starten, sein Kabel prüfen."
+      else tell "Your network is fine up to the router. The fault is at the router or the provider → restart the router; if that doesn't help, call the provider." "Dein Netzwerk ist bis zum Router in Ordnung. Der Fehler liegt am Router oder beim Anbieter → Router neu starten; hilft das nicht, den Anbieter anrufen."; fi
+    fi
+    return 1
+  fi
+
+  st_begin internet.dns
+  if timeout 5 getent ahosts "$DNS_NAME" >/dev/null 2>&1; then
+    st internet.dns ok "names work ($DNS_NAME found)" "Namen funktionieren ($DNS_NAME gefunden)" "$DNS_NAME"
+  else
+    servers=$(awk '$1 == "nameserver" {printf "%s%s", (n++ ? ", " : ""), $2}' /etc/resolv.conf 2>/dev/null)
+    st internet.dns bad "names don't work: the internet is there, but $DNS_NAME is not found (DNS server: ${servers:-none})" "Namen funktionieren nicht: Das Internet ist da, aber $DNS_NAME wird nicht gefunden (DNS-Server: ${servers:-keiner})" "$DNS_NAME" "${servers:--}"
+    [ "$PLAIN" = 1 ] || tell "Web pages don't open because names can't be turned into addresses. Restart the router; ask IT about the DNS server." "Webseiten öffnen nicht, weil Namen nicht in Adressen übersetzt werden. Router neu starten; die IT nach dem DNS-Server fragen."
+    return 1
+  fi
+  [ "$bad" = 0 ] || return 1
+  [ "$PLAIN" = 1 ] || good "Internet works from this computer. One page doesn't open? Then that page or the browser is the problem." "Internet geht von diesem Computer aus. Eine Seite öffnet nicht? Dann liegt es an der Seite oder am Browser."
+}
+
+# parse_dups MY_IP – reads arp-scan's output, prints the addresses that two devices use: IP<TAB>MAC, MAC…
+# (this computer doesn't answer its own question → any answer for MY_IP is a second device)
+parse_dups() {
+  awk -F'\t' -v mine="$1" '$1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && $2 ~ /^[0-9a-fA-F:]{17}$/ {
+      if (!(($1, $2) in seen)) { seen[$1, $2] = 1; n[$1]++; macs[$1] = macs[$1] (macs[$1] == "" ? "" : ", ") $2 } }
+    END { for (ip in n) if (n[ip] > 1 || ip == mine) print ip "\t" macs[ip] }' | sort
+}
+
+# parse_dhcp_servers – reads the output of nmap's broadcast-dhcp-discover, prints each answering DHCP server once
+parse_dhcp_servers() { awk '/Server Identifier:/ {print $NF}' | sort -u; }
+
+# do_slow – "the network is slow": the usual causes, one after the other. Looks and counts only, changes nothing.
+do_slow() {
+  local gw dev ipnow speed duplex dbm sent recv avg max loss arp dups servers count pps warn=0
+  IFS='|' read -r gw dev < <(default_route)
+  if [ -n "$WANT_PORT" ] && [ "$WANT_PORT" != ALL ]; then dev=$WANT_PORT; gw=$(ip -4 route show default dev "$dev" 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "via") {print $(i + 1); exit}}'); fi
+  [ "$PLAIN" = 1 ] || msg "${B}Slow network check${N}" "${B}Test: Netzwerk langsam${N}"
+  st_begin slow.link
+  if [ -z "$dev" ]; then
+    st slow.link bad "no network connection – start with: wirewalker internet" "keine Netzwerkverbindung – fang an mit: wirewalker internet"
+    return 1
+  fi
+  PORT=$dev; ipnow=$(current_ip)
+  if [ -e "/sys/class/net/$dev/wireless" ]; then
+    dbm=$(awk -v d="$dev:" '$1 == d {print int($4)}' /proc/net/wireless 2>/dev/null)
+    if [ -z "$dbm" ]; then st slow.link info "Wi-Fi ($dev) – signal unknown" "WLAN ($dev) – Signal unbekannt" "$dev"
+    elif [ "$dbm" -lt "$SLOW_WIFI_WARN_DBM" ]; then warn=1; st slow.link warn-wifi "Wi-Fi signal is weak ($dbm dBm) → go closer to the access point, or use a cable" "WLAN-Signal ist schwach ($dbm dBm) → näher an den Access Point gehen oder ein Kabel nehmen" "$dbm"
+    else st slow.link ok-wifi "Wi-Fi signal is good ($dbm dBm)" "WLAN-Signal ist gut ($dbm dBm)" "$dbm"; fi
+  else
+    speed=$(cat "/sys/class/net/$dev/speed" 2>/dev/null); duplex=$(cat "/sys/class/net/$dev/duplex" 2>/dev/null)
+    if ! [[ "$speed" =~ ^[0-9]+$ ]] || [ "$speed" -le 0 ]; then st slow.link info "$(describe_port "$dev") – speed unknown" "$(describe_port "$dev") – Geschwindigkeit unbekannt" "$(describe_port "$dev")"
+    elif [ "$duplex" = half ]; then warn=1; st slow.link warn-half "cable runs in half duplex ($speed Mbit/s) → often a bad cable or an old switch" "Kabel läuft im Halbduplex ($speed Mbit/s) → oft schlechtes Kabel oder alter Switch" "$speed"
+    elif [ "$speed" -lt 1000 ]; then warn=1; st slow.link warn-speed "cable runs at only $speed Mbit/s → try another cable (all 8 wires needed for 1000) or another switch port" "Kabel läuft nur mit $speed Mbit/s → anderes Kabel probieren (für 1000 braucht es alle 8 Adern) oder anderen Switch-Port" "$speed"
+    else st slow.link ok "cable runs at $speed Mbit/s" "Kabel läuft mit $speed Mbit/s" "$speed"; fi
+  fi
+
+  st_begin slow.ping
+  if [ -z "$gw" ]; then st slow.ping info "no router known – ping skipped" "kein Router bekannt – Ping übersprungen"
+  else
+    read -r sent recv avg max < <(ping -c "$SLOW_PINGS" -i 0.2 -W 1 "$gw" 2>/dev/null | ping_stats)
+    [ "${sent:-0}" -gt 0 ] || sent=$SLOW_PINGS
+    loss=$(((sent - recv) * 100 / sent))
+    if [ "$recv" = 0 ]; then warn=1; st slow.ping bad-none "router $gw answers no ping at all" "Router $gw antwortet auf keinen Ping" "$gw"
+    elif [ "$loss" -ge "$SLOW_LOSS_BAD" ]; then warn=1; st slow.ping bad "$loss % of the pings to the router got lost ($recv of $sent arrived) → bad cable, bad plug or weak Wi-Fi" "$loss % der Pings zum Router gingen verloren ($recv von $sent kamen an) → schlechtes Kabel, schlechter Stecker oder schwaches WLAN" "$loss" "$recv" "$sent"
+    elif [ "$loss" -gt 0 ]; then warn=1; st slow.ping warn-lost "$((sent - recv)) of $sent pings to the router got lost → watch it, run again" "$((sent - recv)) von $sent Pings zum Router gingen verloren → beobachten, nochmal starten" "$((sent - recv))" "$sent"
+    elif awk -v a="$avg" -v w="$SLOW_PING_WARN_MS" 'BEGIN {exit !(a + 0 > w)}'; then warn=1; st slow.ping warn-late "the router answers slowly ($avg ms on average, longest $max ms) → the router or the way to it is busy" "der Router antwortet langsam (im Schnitt $avg ms, längste $max ms) → der Router oder der Weg dorthin ist ausgelastet" "$avg" "$max"
+    else st slow.ping ok "no ping lost, the router answers fast ($avg ms)" "kein Ping verloren, der Router antwortet schnell ($avg ms)" "$avg"; fi
+  fi
+
+  root_ready || return 1                                 # the next three look at the raw traffic → root
+
+  st_begin slow.dup
+  if ! arp=$(find_tool arp-scan); then st slow.dup info-skip "skipped – arp-scan is missing (wirewalker setup)" "übersprungen – arp-scan fehlt (wirewalker setup)" "arp-scan"
+  else
+    dups=$(run_root "$arp" --interface="$dev" --localnet --plain --retry=2 2>/dev/null | parse_dups "${ipnow%/*}")
+    if [ -n "$dups" ]; then
+      warn=1
+      while IFS=$'\t' read -r count pps; do   # count = IP, pps = MACs (variables reused)
+        st slow.dup bad "address $count is used by two devices ($pps) → give one of them another address" "Adresse $count wird von zwei Geräten benutzt ($pps) → einem davon eine andere Adresse geben" "$count" "$pps"
+      done <<<"$dups"
+    else st slow.dup ok "no address is used twice" "keine Adresse wird doppelt benutzt"; fi
+  fi
+
+  st_begin slow.dhcp
+  if ! find_tool nmap >/dev/null; then st slow.dhcp info-skip "skipped – nmap is missing (wirewalker setup)" "übersprungen – nmap fehlt (wirewalker setup)" "nmap"
+  else
+    servers=$(run_root "$(find_tool nmap)" --script broadcast-dhcp-discover -e "$dev" 2>/dev/null | parse_dhcp_servers | paste -sd' ')
+    case $(wc -w <<<"$servers") in
+      0) st slow.dhcp info "no DHCP server answered (fine when all addresses here are fixed)" "kein DHCP-Server hat geantwortet (in Ordnung, wenn hier alle Adressen fest sind)" ;;
+      1) st slow.dhcp ok "one DHCP server hands out addresses ($servers)" "ein DHCP-Server vergibt Adressen ($servers)" "$servers" ;;
+      *) warn=1; st slow.dhcp bad "several DHCP servers hand out addresses: $servers → if you don't know them all, one is wrong (often a router somebody plugged in)" "mehrere DHCP-Server vergeben Adressen: $servers → kennst du nicht alle, ist einer falsch (oft ein Router, den jemand eingesteckt hat)" "$servers" ;;
+    esac
+  fi
+
+  st_begin slow.broadcast
+  if ! find_tool tcpdump >/dev/null; then st slow.broadcast info-skip "skipped – tcpdump is missing (wirewalker setup)" "übersprungen – tcpdump fehlt (wirewalker setup)" "tcpdump"
+  else
+    count=$(run_root timeout "$BROADCAST_SECONDS" "$(find_tool tcpdump)" -i "$dev" -n -q -l 'ether broadcast or ether multicast' 2>/dev/null | wc -l)
+    pps=$((count / BROADCAST_SECONDS))
+    if [ "$pps" -ge "$BROADCAST_BAD_PPS" ]; then warn=1; st slow.broadcast bad "broadcast storm: $pps packets per second to everybody → almost always a cable loop: a cable that connects two ports of the same switch. Pull cables one by one until it stops" "Broadcast-Sturm: $pps Pakete pro Sekunde an alle → fast immer eine Kabelschleife: ein Kabel, das zwei Ports desselben Switches verbindet. Kabel einzeln ziehen, bis es aufhört" "$pps"
+    elif [ "$pps" -ge "$BROADCAST_WARN_PPS" ]; then warn=1; st slow.broadcast warn "many packets to everybody: $pps per second (normal: under 50) → a device is very chatty or the network is very big" "viele Pakete an alle: $pps pro Sekunde (normal: unter 50) → ein Gerät ist sehr gesprächig oder das Netzwerk sehr groß" "$pps"
+    else st slow.broadcast ok "quiet network: $pps packets per second to everybody" "ruhiges Netzwerk: $pps Pakete pro Sekunde an alle" "$pps"; fi
+  fi
+  [ "$warn" = 0 ] || return 1
+  [ "$PLAIN" = 1 ] || good "Nothing unusual in this network. Slow anyway? Then it is the internet line, the server or this computer." "Nichts Auffälliges in diesem Netzwerk. Trotzdem langsam? Dann liegt es an der Internet-Leitung, am Server oder an diesem Computer."
 }
 
 # ------------------------------------------------------------------ favourites
@@ -1000,6 +1252,8 @@ menu() {
     printf '%s %s%s\n' "$D" "$(L "CHECK" "PRÜFEN")" "$N"
     tell "7  Device check: alive? open ports? web page?" "7  Gerätetest: lebt es? offene Ports? Webseite?"
     tell "8  Cable check: link, speed, which switch port?" "8  Kabeltest: Verbindung, Geschwindigkeit, welcher Switch-Port?"
+    tell "i  Internet doesn't work: where does it break?" "i  Internet geht nicht: Wo hakt es?"
+    tell "s  Network is slow: the usual causes" "s  Netzwerk ist langsam: die üblichen Ursachen"
     printf '%s %s%s\n' "$D" "$(L "MORE" "MEHR")" "$N"
     tell "u  Undo last change" "u  Letzte Änderung rückgängig"
     tell "t  Tools: what wirewalker uses, what is installed" "t  Programme: was wirewalker nutzt, was installiert ist"
@@ -1014,12 +1268,14 @@ menu() {
       6) (fav_add) ;;
       7) (do_check) ;;
       8) (do_cable) ;;
+      i | I) (do_internet) ;;
+      s | S) (do_slow) ;;
       p | P) read -r -p "$(L "→ other network too? e.g. 192.168.1.0/24 (Enter = only yours" "→ auch ein anderes Netzwerk? z. B. 192.168.1.0/24 (Enter = nur deine")$([ -s "$RECENT_NETS" ] && echo ", $(L "recent" "zuletzt"): $(head -3 "$RECENT_NETS" | paste -sd' ')")): " a
              if [ -n "$a" ]; then (do_printers "$a"); else (do_printers); fi ;;
       u | U) (do_undo) ;;
       t | T) (do_tools; echo; yes "Install missing ones now?" "Fehlende jetzt installieren?" && do_setup) ;;
       q | Q | "") return ;;
-      *) problem "1–8, p, u, t or q" "1–8, p, u, t oder q" ;;
+      *) problem "1–8, i, s, p, u, t or q" "1–8, i, s, p, u, t oder q" ;;
     esac
   done
 }
@@ -1029,7 +1285,7 @@ menu() {
 # A new command goes into BOTH (the test compares the command names).
 show_help() {
   if [ "$WW_LANG" != de ]; then
-    if [ "${1:-}" = commands ]; then sed -n '5,22p' "$0"; else sed -n '2,35p' "$0"; fi | sed 's/^# \{0,1\}//'
+    if [ "${1:-}" = commands ]; then sed -n '5,24p' "$0"; else sed -n '2,37p' "$0"; fi | sed 's/^# \{0,1\}//'
     return
   fi
   [ "${1:-}" = commands ] || printf '%s\n%s\n\n' "Wirewalker – läuft das Kabel ab und sagt dir, was dran hängt. Für die Arbeit vor Ort: Geräte finden, feste IP setzen, Kabel und Gerät prüfen." "https://github.com/4Narkis/wirewalker · MIT-Lizenz"
@@ -1041,7 +1297,9 @@ show_help() {
   wirewalker dhcp         zurück auf automatisch
   wirewalker check IP     Gerätetest: lebt es? offene Ports? Webseite?
   wirewalker cable        Kabeltest: Verbindung, Geschwindigkeit, welcher Switch und Port
-  wirewalker printers [NETZ]  Drucker finden, auch stille und in anderen Netzwerken (NETZ = 192.168.1.0/24)
+  wirewalker internet     Internet geht nicht? Prüft Schritt für Schritt: Verbindung, Adresse, Router, Internet, Namen
+  wirewalker slow         Netzwerk langsam? Prüft: Verbindungsqualität, verlorene Pings, gleiche IP doppelt, zwei DHCP-Server, Broadcast-Sturm
+  wirewalker printers [NETZ]  Drucker finden: an USB, schon eingerichtete, in deinen Netzwerken, auch stille und in anderen Netzwerken (NETZ = 192.168.1.0/24)
   wirewalker printer-add ADRESSE NAME   gefundenen Drucker hinzufügen (ohne Treiber); Rückgängig entfernt ihn wieder
   wirewalker undo         letzte Änderung rückgängig – IP oder hinzugefügter Drucker (Schritt für Schritt, beliebig weit)
   wirewalker fav          Favoriten anzeigen
@@ -1094,6 +1352,8 @@ main() {
     dhcp | off)      set_dhcp ;;
     check)           do_check "${2:-}" ;;
     cable)           do_cable ;;
+    internet)        do_internet ;;
+    slow)            do_slow ;;
     printers)        shift; do_printers "$@" ;;
     printer-add)     do_printer_add "${2:-}" "${3:-}" ;;
     undo)            do_undo ;;

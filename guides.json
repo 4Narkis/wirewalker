@@ -108,7 +108,7 @@
     "printer.search.title": { "en": "Looking for printers", "de": "Suche Drucker" },
     "printer.search.ok": { "en": "Printers found: {n}", "de": "Gefundene Drucker: {n}" },
     "printer.search.none": { "en": "No printer found", "de": "Kein Drucker gefunden" },
-    "printer.search.none_todo": { "en": "Is the printer switched on? Maybe it's in another network – go back to start and choose the other network.", "de": "Ist der Drucker an? Vielleicht ist er in einem anderen Netzwerk – zurück zum Start und das andere Netzwerk wählen." },
+    "printer.search.none_todo": { "en": "Is the printer switched on? Is it connected by USB cable – then plug that cable into this computer and check again. Or it is in another network (another floor, the Wi-Fi) – go back to start and type that network.", "de": "Ist der Drucker an? Hängt er an einem USB-Kabel – dann steck das Kabel in diesen Computer und prüf nochmal. Oder er ist in einem anderen Netzwerk (andere Etage, das WLAN) – zurück zum Start und dieses Netzwerk eintippen." },
     "printer.pick": { "en": "Click Add next to your printer. Model and location help you pick the right one.", "de": "Klick „Hinzufügen“ neben deinem Drucker. Modell und Standort helfen beim richtigen." },
 
     "pr.add": { "en": "Add", "de": "Hinzufügen" },
@@ -237,7 +237,79 @@
     "cab.hint": { "en": "Hint", "de": "Hinweis" },
     "cab.noswitch": { "en": "No switch announced itself", "de": "Kein Switch hat sich gemeldet" },
     "cab.noswitch.sub": { "en": "Only managed switches with LLDP/CDP on do this", "de": "Das tun nur verwaltete Switches mit LLDP/CDP an" },
-    "cab.failed": { "en": "Cable check failed", "de": "Kabeltest fehlgeschlagen" }
+    "cab.failed": { "en": "Cable check failed", "de": "Kabeltest fehlgeschlagen" },
+    "guide.stopped": { "en": "Stopped before the end", "de": "Vor dem Ende abgebrochen" },
+    "printer.usb.title": { "en": "Printer on a USB cable", "de": "Drucker am USB-Kabel" },
+    "printer.usb.ready": { "en": "connected by USB cable, set up as “{queue}”. Ready to print.", "de": "per USB-Kabel angeschlossen, eingerichtet als „{queue}“. Bereit zum Drucken." },
+    "printer.usb.new": { "en": "connected by USB cable, but not set up for printing yet", "de": "per USB-Kabel angeschlossen, aber noch nicht zum Drucken eingerichtet" },
+    "printer.usb.new.todo": { "en": "Add it in your printer settings. USB printers usually need the maker's driver.", "de": "Füg ihn in den Druckereinstellungen hinzu. USB-Drucker brauchen meist den Treiber vom Hersteller." },
+    "printer.known.title": { "en": "Already set up on this computer", "de": "Schon auf diesem Computer eingerichtet" },
+    "printer.search.none_net": { "en": "No printer found in the network", "de": "Im Netzwerk kein Drucker gefunden" },
+    "internet.link.title": { "en": "Connection", "de": "Verbindung" },
+    "internet.link.ok": { "en": "Connected: {a}", "de": "Verbunden: {a}" },
+    "internet.link.bad": { "en": "Not connected: no network cable plugged in and no Wi-Fi", "de": "Nicht verbunden: kein Netzwerkkabel eingesteckt und kein WLAN" },
+    "internet.link.bad.todo": { "en": "Plug the cable in at both ends until it clicks, or connect to your Wi-Fi. Then press Check again.", "de": "Steck das Kabel an beiden Enden ein, bis es klickt, oder verbinde dich mit dem WLAN. Dann „Nochmal prüfen“." },
+    "internet.address.title": { "en": "Address from the router", "de": "Adresse vom Router" },
+    "internet.address.ok": { "en": "This computer has an address: {a}", "de": "Dieser Computer hat eine Adresse: {a}" },
+    "internet.address.bad": { "en": "No address: the router gave this computer none", "de": "Keine Adresse: Der Router hat diesem Computer keine gegeben" },
+    "internet.address.bad.todo": { "en": "Is the router on? Pull the cable out and plug it in again (or switch Wi-Fi off and on). If others have the same problem: restart the router.", "de": "Ist der Router an? Zieh das Kabel und steck es wieder ein (oder WLAN aus und an). Haben andere das gleiche Problem: Router neu starten." },
+    "internet.router.title": { "en": "Router", "de": "Router" },
+    "internet.router.ok": { "en": "The router {a} answers ({b} ms)", "de": "Der Router {a} antwortet ({b} ms)" },
+    "internet.router.bad": { "en": "The router {a} does not answer", "de": "Der Router {a} antwortet nicht" },
+    "internet.router.bad-none": { "en": "This computer knows no router – there is no way out of this network", "de": "Dieser Computer kennt keinen Router – es gibt keinen Weg aus diesem Netzwerk" },
+    "internet.router.bad-none.todo": { "en": "Was a fixed address set by hand? Then the router is missing in it. Go to Fixed IP → Back to automatic (DHCP).", "de": "Wurde eine feste Adresse von Hand gesetzt? Dann fehlt darin der Router. Geh zu Feste IP → Zurück auf automatisch (DHCP)." },
+    "internet.internet.title": { "en": "Internet", "de": "Internet" },
+    "internet.internet.ok": { "en": "The internet is reachable ({a} answers)", "de": "Das Internet ist erreichbar ({a} antwortet)" },
+    "internet.internet.bad": { "en": "The internet is not reachable", "de": "Das Internet ist nicht erreichbar" },
+    "internet.internet.bad.todo": { "en": "Your network is fine up to the router. The fault is at the router or at the provider. Restart the router (power off, wait 10 seconds, on). If that doesn't help, call the provider.", "de": "Dein Netzwerk ist bis zum Router in Ordnung. Der Fehler liegt am Router oder beim Anbieter. Starte den Router neu (Strom aus, 10 Sekunden warten, an). Hilft das nicht, ruf den Anbieter an." },
+    "internet.internet.bad-router": { "en": "The internet is not reachable", "de": "Das Internet ist nicht erreichbar" },
+    "internet.internet.bad-router.todo": { "en": "The router itself does not answer. Is it on? Check its cable, then restart it (power off, wait 10 seconds, on).", "de": "Der Router selbst antwortet nicht. Ist er an? Prüf sein Kabel und starte ihn neu (Strom aus, 10 Sekunden warten, an)." },
+    "internet.dns.title": { "en": "Names (DNS)", "de": "Namen (DNS)" },
+    "internet.dns.ok": { "en": "Names work: {a} was found", "de": "Namen funktionieren: {a} wurde gefunden" },
+    "internet.dns.bad": { "en": "Names don't work: {a} was not found (DNS server: {b})", "de": "Namen funktionieren nicht: {a} wurde nicht gefunden (DNS-Server: {b})" },
+    "internet.dns.bad.todo": { "en": "The internet is there, but web pages don't open because names can't be turned into addresses. Restart the router. If it stays: give this text to IT – the DNS server is the problem.", "de": "Das Internet ist da, aber Webseiten öffnen nicht, weil Namen nicht in Adressen übersetzt werden. Starte den Router neu. Bleibt es so: Gib diesen Text der IT – der DNS-Server ist das Problem." },
+    "internet.done": { "en": "The internet works from this computer. One page doesn't open? Then that page or the browser is the problem.", "de": "Das Internet geht von diesem Computer aus. Eine Seite öffnet nicht? Dann liegt es an der Seite oder am Browser." },
+    "slow.link.title": { "en": "Connection quality", "de": "Qualität der Verbindung" },
+    "slow.link.bad": { "en": "No network connection", "de": "Keine Netzwerkverbindung" },
+    "slow.link.bad.todo": { "en": "Go back to start and choose “The internet doesn't work”.", "de": "Geh zurück zum Start und wähle „Internet geht nicht“." },
+    "slow.link.info": { "en": "{a} – speed unknown", "de": "{a} – Geschwindigkeit unbekannt" },
+    "slow.link.ok": { "en": "The cable runs at {a} Mbit/s", "de": "Das Kabel läuft mit {a} Mbit/s" },
+    "slow.link.ok-wifi": { "en": "The Wi-Fi signal is good ({a} dBm)", "de": "Das WLAN-Signal ist gut ({a} dBm)" },
+    "slow.link.warn-wifi": { "en": "The Wi-Fi signal is weak ({a} dBm)", "de": "Das WLAN-Signal ist schwach ({a} dBm)" },
+    "slow.link.warn-wifi.todo": { "en": "Go closer to the access point, or use a network cable.", "de": "Geh näher an den Access Point oder nimm ein Netzwerkkabel." },
+    "slow.link.warn-half": { "en": "The cable runs in half duplex ({a} Mbit/s)", "de": "Das Kabel läuft im Halbduplex ({a} Mbit/s)" },
+    "slow.link.warn-half.todo": { "en": "Often a bad cable or an old switch. Try another cable or another port.", "de": "Oft ein schlechtes Kabel oder ein alter Switch. Probier ein anderes Kabel oder einen anderen Port." },
+    "slow.link.warn-speed": { "en": "The cable runs at only {a} Mbit/s", "de": "Das Kabel läuft nur mit {a} Mbit/s" },
+    "slow.link.warn-speed.todo": { "en": "Try another cable – 1000 Mbit/s needs all 8 wires. If it stays: the switch port or the device can't go faster.", "de": "Probier ein anderes Kabel – für 1000 Mbit/s braucht es alle 8 Adern. Bleibt es so: Der Switch-Port oder das Gerät kann nicht schneller." },
+    "slow.ping.title": { "en": "Way to the router", "de": "Weg zum Router" },
+    "slow.ping.info": { "en": "No router known – skipped", "de": "Kein Router bekannt – übersprungen" },
+    "slow.ping.ok": { "en": "No ping lost, the router answers fast ({a} ms)", "de": "Kein Ping verloren, der Router antwortet schnell ({a} ms)" },
+    "slow.ping.bad-none": { "en": "The router {a} answers no ping at all", "de": "Der Router {a} antwortet auf keinen Ping" },
+    "slow.ping.bad": { "en": "{a} % of the pings to the router got lost ({b} of {c} arrived)", "de": "{a} % der Pings zum Router gingen verloren ({b} von {c} kamen an)" },
+    "slow.ping.bad.todo": { "en": "Data gets lost on the way: bad cable, bad plug or weak Wi-Fi. Try another cable or port, then check again.", "de": "Unterwegs gehen Daten verloren: schlechtes Kabel, schlechter Stecker oder schwaches WLAN. Probier ein anderes Kabel oder einen anderen Port, dann nochmal prüfen." },
+    "slow.ping.warn-lost": { "en": "{a} of {b} pings to the router got lost", "de": "{a} von {b} Pings zum Router gingen verloren" },
+    "slow.ping.warn-lost.todo": { "en": "A little loss can be chance. Check again – if it happens every time, try another cable.", "de": "Ein kleiner Verlust kann Zufall sein. Prüf nochmal – passiert es jedes Mal, probier ein anderes Kabel." },
+    "slow.ping.warn-late": { "en": "The router answers slowly ({a} ms on average, longest {b} ms)", "de": "Der Router antwortet langsam (im Schnitt {a} ms, längste {b} ms)" },
+    "slow.ping.warn-late.todo": { "en": "The router or the way to it is busy. Is somebody loading or sending something big? If it is always like this: restart the router.", "de": "Der Router oder der Weg dorthin ist ausgelastet. Lädt oder sendet gerade jemand etwas Großes? Ist es immer so: Router neu starten." },
+    "slow.dup.title": { "en": "Same address twice", "de": "Gleiche Adresse doppelt" },
+    "slow.dup.ok": { "en": "No address is used twice", "de": "Keine Adresse wird doppelt benutzt" },
+    "slow.dup.bad": { "en": "The address {a} is used by two devices ({b})", "de": "Die Adresse {a} wird von zwei Geräten benutzt ({b})" },
+    "slow.dup.bad.todo": { "en": "Two devices with the same address disturb each other. Give one of them another address. The letters in brackets are their hardware numbers (MAC) – IT can find the devices with them.", "de": "Zwei Geräte mit derselben Adresse stören sich gegenseitig. Gib einem davon eine andere Adresse. Die Zeichen in Klammern sind ihre Hardware-Nummern (MAC) – damit findet die IT die Geräte." },
+    "slow.dup.info-skip": { "en": "Skipped – {a} is missing (install it under Programs)", "de": "Übersprungen – {a} fehlt (unter Programme installieren)" },
+    "slow.dhcp.title": { "en": "Who hands out addresses (DHCP)", "de": "Wer vergibt Adressen (DHCP)" },
+    "slow.dhcp.ok": { "en": "One DHCP server hands out addresses ({a})", "de": "Ein DHCP-Server vergibt Adressen ({a})" },
+    "slow.dhcp.info": { "en": "No DHCP server answered – fine when all addresses here are fixed", "de": "Kein DHCP-Server hat geantwortet – in Ordnung, wenn hier alle Adressen fest sind" },
+    "slow.dhcp.info-skip": { "en": "Skipped – {a} is missing (install it under Programs)", "de": "Übersprungen – {a} fehlt (unter Programme installieren)" },
+    "slow.dhcp.bad": { "en": "Several DHCP servers hand out addresses: {a}", "de": "Mehrere DHCP-Server vergeben Adressen: {a}" },
+    "slow.dhcp.bad.todo": { "en": "If you don't know them all, one is wrong – often a router somebody plugged in. Devices then get wrong addresses, on and off. Find the stranger and unplug it.", "de": "Kennst du nicht alle, ist einer falsch – oft ein Router, den jemand eingesteckt hat. Geräte bekommen dann mal richtige, mal falsche Adressen. Finde den fremden und zieh ihn ab." },
+    "slow.broadcast.title": { "en": "Packets to everybody (broadcast)", "de": "Pakete an alle (Broadcast)" },
+    "slow.broadcast.ok": { "en": "Quiet network: {a} per second", "de": "Ruhiges Netzwerk: {a} pro Sekunde" },
+    "slow.broadcast.warn": { "en": "Many packets to everybody: {a} per second (normal: under 50)", "de": "Viele Pakete an alle: {a} pro Sekunde (normal: unter 50)" },
+    "slow.broadcast.warn.todo": { "en": "One device is very chatty, or the network is very big. Give this text to IT.", "de": "Ein Gerät ist sehr gesprächig, oder das Netzwerk ist sehr groß. Gib diesen Text der IT." },
+    "slow.broadcast.bad": { "en": "Broadcast storm: {a} packets per second to everybody", "de": "Broadcast-Sturm: {a} Pakete pro Sekunde an alle" },
+    "slow.broadcast.bad.todo": { "en": "Almost always a cable loop: one cable connects two ports of the same switch (or two switches twice). Pull the cables out one by one until it stops.", "de": "Fast immer eine Kabelschleife: Ein Kabel verbindet zwei Ports desselben Switches (oder zwei Switches doppelt). Zieh die Kabel einzeln, bis es aufhört." },
+    "slow.broadcast.info-skip": { "en": "Skipped – {a} is missing (install it under Programs)", "de": "Übersprungen – {a} fehlt (unter Programme installieren)" },
+    "slow.done": { "en": "Nothing unusual in this network. Slow anyway? Then it is the internet line, the server or this computer.", "de": "Nichts Auffälliges in diesem Netzwerk. Trotzdem langsam? Dann liegt es an der Internet-Leitung, am Server oder an diesem Computer." }
   },
   "guides": [
     {
@@ -264,10 +336,10 @@
       "id": "printer",
       "icon": "printer-symbolic",
       "title": { "en": "Find a printer", "de": "Drucker finden" },
-      "sub": { "en": "Also hidden ones and in other networks", "de": "Auch versteckte und in anderen Netzwerken" },
+      "sub": { "en": "On USB, in your network, hidden ones, other networks", "de": "Am USB-Kabel, im Netzwerk, versteckte, andere Netzwerke" },
       "keywords": {
-        "en": ["printer", "print", "toner", "ink", "label", "add printer", "not printing"],
-        "de": ["drucker", "drucken", "toner", "tinte", "etiketten", "drucker hinzufügen", "druckt nicht"]
+        "en": ["printer", "print", "toner", "ink", "label", "add printer", "not printing", "usb"],
+        "de": ["drucker", "drucken", "toner", "tinte", "etiketten", "drucker hinzufügen", "druckt nicht", "usb"]
       }
     },
     {
@@ -278,6 +350,26 @@
       "keywords": {
         "en": ["cable", "link", "speed", "slow", "switch", "port", "lan", "ethernet", "socket", "not working", "broken"],
         "de": ["kabel", "netzwerkkabel", "verbindung", "geschwindigkeit", "langsam", "switch", "port", "dose", "buchse", "lan", "geht nicht", "kaputt"]
+      }
+    },
+    {
+      "id": "internet",
+      "icon": "network-error-symbolic",
+      "title": { "en": "The internet doesn't work", "de": "Internet geht nicht" },
+      "sub": { "en": "Finds where it breaks: cable, router or provider", "de": "Findet, wo es hakt: Kabel, Router oder Anbieter" },
+      "keywords": {
+        "en": ["internet", "offline", "no connection", "not working", "web", "page", "router", "dns", "wifi", "online", "down"],
+        "de": ["internet", "offline", "keine verbindung", "geht nicht", "webseite", "seite", "router", "dns", "wlan", "online", "ausfall"]
+      }
+    },
+    {
+      "id": "slow",
+      "icon": "power-profile-power-saver-symbolic",
+      "title": { "en": "The network is slow", "de": "Netzwerk ist langsam" },
+      "sub": { "en": "Checks the usual causes, one by one", "de": "Prüft die üblichen Ursachen, eine nach der anderen" },
+      "keywords": {
+        "en": ["slow", "lag", "hangs", "drops", "ping", "loss", "loop", "storm", "dhcp", "duplicate", "conflict", "speed"],
+        "de": ["langsam", "hängt", "ruckelt", "abbrüche", "ping", "verlust", "schleife", "sturm", "dhcp", "doppelt", "konflikt", "geschwindigkeit"]
       }
     },
     {

@@ -26,6 +26,8 @@ Read this first, then `README.md`. This file wins over general habits.
   - Engine and installer: both texts side by side – `good "saved" "gespeichert"`, same for `problem`, `tell`, `msg`, `yes`; inside `printf` or `read -p` use `$(L "English" "Deutsch")`. A new command also goes into the German help (`show_help`).
   - **Data stays English:** the data lines of `--plain` (the window reads them, e.g. `Half`, `Told by`, `wants this IP`) and what undo files store (`action=set …`). They are translated only when shown (`action_text`, `neighbour_label`).
   - German in a padded table column: no ä ö ü ß (bash pads by bytes, the column would shift).
+- **Guided checks** (internet, slow): the engine reports each result with `st guide.step STATE "English" "Deutsch" data…` (`STATE` = ok / bad / warn / info, optionally with a variant: `warn-late`) and `st_begin guide.step` before slow steps. The window shows `guide.step.title`, `guide.step.STATE` and – if there is something to do – `guide.step.STATE.todo` from `guides.json` (`{a} {b} {c}` = the data). A new step needs no window code; the test checks that every result has its texts. Limits ("from when is it slow") are settings at the top of `wirewalker`, never numbers in the code.
+- These checks only look and count. They contact nothing outside except the servers named in the settings (`INTERNET_IPS`, `DNS_NAME`).
 - Language rule, the same in window and engine: `WIREWALKER_LANG` → language saved by the window (`~/.config/wirewalker/settings`) → system language → English.
 - A guide never assumes: if there is a choice (which connection, which network), it asks. Every step ends with ✓ / ✗ / ! / i, and a ✗ always comes with "What you can do".
 - Standard library only in Python. No downloads at runtime.
@@ -46,4 +48,6 @@ Read this first, then `README.md`. This file wins over general habits.
 | 17.12.2026 | Wirewalker = a guide: start screen "What do you want to do?" + search + step-by-step guides, tools under "All tools" | "Walks you through it" – usable by any office person, not only experts; Wireshark stays for deep analysis |
 | 17.12.2026 | German + English first, more languages later; start screen opens first | Author's answers 17.12. |
 | 22.12.2026 | Engine texts stand next to each other in the script (`good "English" "Deutsch"`), not in a separate file | The engine must work alone (one file, before anything is installed); both texts in one place can't drift apart. A third language will need a text file – decide then |
+| 22.12.2026 | "It should search anything and everything, that's why it's Wirewalker" – the printer search also shows USB printers and the ones already set up | Author, after a search on site found nothing: the printer hung on a USB cable |
+| 22.12.2026 | USB printers are found and explained, but not added by Wirewalker | They usually need the maker's driver – picking drivers is the printer settings' job |
 | 22.12.2026 | `--plain` data and undo files stay English, translated only when shown | The window and old undo files must keep working whatever language is set |

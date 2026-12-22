@@ -917,6 +917,61 @@ class Window(Adw.ApplicationWindow):
 
         self.engine.run(["join", ip, "--port", cands[0][0], "--yes"], joined)
 
+    def guide_checks(self, run, command, done_key):
+        """A guide whose steps come from the engine one by one (wirewalker internet, wirewalker slow).
+        The engine sends  begin <id>  and  step <id> <state> [data…].  The texts are in guides.json:
+        <id>.title, <id>.<state> (data fills {a} {b} {c}) and, when there is something to do, <id>.<state>.todo."""
+        steps, st = {}, {"problem": False}
+
+        def get(sid):
+            if sid not in steps or steps[sid].state != "working":      # same step again (two doubled addresses) → new row
+                steps[sid] = run.step(T(sid + ".title"))
+                steps[sid].working(T("guide.working"))
+            return steps[sid]
+
+        def on(x):
+            if not run.alive or len(x) < 2:
+                return
+            if x[0] == "begin":
+                get(x[1])
+            elif x[0] == "step" and len(x) > 2:
+                sid, state = x[1], x[2]
+                fill = dict(zip("abc", x[3:] + ["", "", ""]))
+                kind = state.split("-")[0]                               # warn-late → shown as a warning
+                todo = T(f"{sid}.{state}.todo", **fill) if f"{sid}.{state}.todo" in GUIDES["ui"] else ""
+                getattr(get(sid), kind)(T(f"{sid}.{state}", **fill), todo)
+                st["problem"] = st["problem"] or kind in ("bad", "warn")
+
+        def done(_ok, msgs):
+            run.proc = None
+            if not run.alive:
+                return
+            for step in steps.values():
+                if step.state == "working":                              # stopped in the middle, e.g. no password given
+                    step.bad(self.last_message(msgs, T("guide.stopped")))
+                    st["problem"] = True
+            if not steps:
+                run.step(G(run.guide, "title")).bad(self.last_message(msgs, T("guide.stopped")))
+            elif not st["problem"]:
+                run.done(T(done_key))
+
+        run.proc = self.engine.stream([command], on, done)
+
+    def guide_internet(self, run):
+        self.guide_checks(run, "internet", "internet.done")
+
+    def guide_slow(self, run):
+        self.guide_checks(run, "slow", "slow.done")
+
+    def local_printer_rows(self, rows):
+        """Rows for printers that need no network search: on a USB cable (set up or not)."""
+        out = []
+        for x in rows:
+            if x and x[0] == "usb" and len(x) > 1:
+                queue = x[2] if len(x) > 2 else ""
+                out.append(row(x[1], T("printer.usb.ready", queue=queue) if queue else T("printer.usb.new")))
+        return out
+
     def guide_printer(self, run):
         def search(args):
             s = run.step(T("printer.search.title"))
@@ -926,6 +981,16 @@ class Window(Adw.ApplicationWindow):
                 if not run.alive:
                     return
                 printers = [x + [""] * (13 - len(x)) for x in rows if x and x[0] == "printer"]
+                usb = [x + ["", ""] for x in rows if x and x[0] == "usb"]
+                known = [x[1] for x in rows if len(x) > 1 and x[0] == "known"]
+                for u in usb:                       # a printer on a USB cable has no address – the network search can't see it
+                    step = run.step(T("printer.usb.title"))
+                    if u[2]:
+                        step.ok(u[1] + " – " + T("printer.usb.ready", queue=u[2]))
+                    else:
+                        step.warn(u[1] + " – " + T("printer.usb.new"), T("printer.usb.new.todo"))
+                if known:
+                    run.step(T("printer.known.title")).info(", ".join(known))
                 if not ok:
                     s.bad(self.last_message(msgs, T("printer.search.none")))
                 elif printers:
@@ -935,6 +1000,8 @@ class Window(Adw.ApplicationWindow):
                     for p in printers:
                         lb.append(self.printer_row(p))
                     run.add(lb)
+                elif usb:
+                    s.info(T("printer.search.none_net"))
                 else:
                     s.bad(T("printer.search.none"), T("printer.search.none_todo"))
 
@@ -1604,10 +1671,13 @@ class Window(Adw.ApplicationWindow):
                 self.toast(self.last_message(msgs, T("prn.failed")))
                 return
             n = len(found)
-            self.printer_heading.set_text(N("prn.found", n) if n else T("prn.none"))
+            local = self.local_printer_rows(rows)
+            self.printer_heading.set_text(N("prn.found", n) if n else T("printer.search.none_net") if local else T("prn.none"))
+            for r in local:
+                self.printer_list.append(r)
             for p in found:
                 self.printer_list.append(self.printer_row(p))
-            self.printer_list.set_visible(bool(found))
+            self.printer_list.set_visible(bool(found or local))
 
         self.engine.run(["printers", *args], done)
 

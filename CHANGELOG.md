@@ -2,6 +2,12 @@
 
 Version rule: 0.ROUND.FIX – a new round of features raises the middle number, fixes the last one. 1.0 after real-site proof.
 
+## 0.6.0 – internet, slow network, printers everywhere (22.12.2026)
+- **New guide "The internet doesn't work"** (`wirewalker internet`, menu `i`): connection → address from the router → router answers → internet reachable → names (DNS). Stops where it breaks and says what to do and who has to fix it. Contacts only 9.9.9.9 / 1.1.1.1 (ping) and looks up example.com – changeable at the top of `wirewalker`.
+- **New guide "The network is slow"** (`wirewalker slow`, menu `s`): cable speed / Wi-Fi signal, 20 pings to the router (loss, answer time), the same address used twice, several DHCP servers, broadcast storm (cable loop). Looks and counts only. The limits (what counts as slow) are settings at the top of `wirewalker`.
+- **Find a printer now looks everywhere:** printers on a **USB cable** (set up or not yet) and the printers this computer already knows are shown too – a USB printer has no address, a network search can never see it. Found on site 22.12.: "printer is on but nothing found" – it hung on USB.
+- For developers: guided checks send `begin ID` / `step ID STATE data…` (`st` in the engine), the window shows the texts `ID.title` / `ID.STATE` / `ID.STATE.todo` from `guides.json` – a new check step needs no window code. 130 tests.
+
 ## 0.5.1 – German everywhere (22.12.2026)
 - **The whole window is in German now**, not only the start screen and guides: Devices, Printers, Fixed IP, Cable check, History, Tools, every button, hint and message at the bottom.
 - **The terminal speaks German too:** menu, every message, the tables, `wirewalker help`, the installer. History shows "192.168.10.5/24 gesetzt" instead of "set 192.168.10.5/24".

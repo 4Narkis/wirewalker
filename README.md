@@ -23,7 +23,7 @@ It follows your system's light or dark style.
 <details><summary>Terminal menu (<code>wirewalker</code>)</summary>
 
 ```text
-wirewalker 0.5.1
+wirewalker 0.6.0
   · enx00e04c680123 (USB adapter, cable plugged in) · now: 192.168.10.199/24
  FIND
   1  Scan: who is on this network? (IP + maker + name)
@@ -51,7 +51,9 @@ wirewalker 0.5.1
 |---|---|
 | **Find a device** | Picks the right connection, scans, and if nothing answers listens for devices with an unknown address. Click a device to connect. |
 | **Connect to a device** | Same network? If not, gives your computer an address next to the device (undo-able). Checks it answers and opens its web page. |
-| **Find a printer** | Your network or another one (asks first). Shows model, place, toner – Add with one click. |
+| **Find a printer** | Looks everywhere: on a USB cable, already set up on this computer, your network or another one (asks first). Shows model, place, toner – Add with one click. |
+| **The internet doesn't work** | Walks outwards step by step – connection, address, router, internet, names – and says where it breaks and who has to fix it (you, the router, the provider). |
+| **The network is slow** | The usual causes, one by one: connection quality, lost pings, the same address twice, two DHCP servers, broadcast storm (cable loop). Looks only, changes nothing. |
 | **Is my cable OK?** | Link, speed (explains 10/100 Mbit), switch name and port. |
 | **Undo my last change** | Shows the last change and puts it back. |
 
