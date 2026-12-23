@@ -135,7 +135,7 @@ same "every message has a German text next to it" "$out" ""
 same "German help lists the same commands as the English one" \
   "$(WIREWALKER_LANG=de bash "$HERE/wirewalker" help | grep -oE '^  wirewalker [a-z-]+( add)?' | awk '{print $2 $3}' | sort | paste -sd' ')" \
   "$(bash "$HERE/wirewalker" help | grep -oE '^  wirewalker [a-z-]+( add)?' | awk '{print $2 $3}' | sort | paste -sd' ')"
-same "help has all 18 command lines" "$(bash "$HERE/wirewalker" help | grep -cE '^  wirewalker ')" "18"
+same "help has all 20 command lines" "$(bash "$HERE/wirewalker" help | grep -cE '^  wirewalker ')" "20"
 
 echo "Printer finder (wirewalker-printers)"
 pyt() { python3 - "$HERE" <<<"$1"; }
@@ -213,7 +213,7 @@ for key in sorted(set(re.findall(r'\bN\("([a-z0-9_.-]+)"', gui))):       # count
 used = set(re.findall(r"""["']([a-z0-9_.-]+)["']""", gui))
 for key in d["ui"]:
     counted = key.endswith((".one", ".many")) and key.rsplit(".", 1)[0] in used
-    if key not in used and not counted and not key.startswith(("kind.", "nb.")):   # kind.* and nb.* are built from data
+    if key not in used and not counted and not key.startswith(("kind.", "nb.", "internet.", "slow.")):   # built from data; internet.* and slow.* are checked above
         problems.append(f"text {key} is in guides.json but wirewalker-gui never uses it")
 for line in gui.splitlines():                       # no English left in the window: texts only via T()/N()
     m = re.search(r'(?:label|title|tooltip_text|description|heading|body|placeholder_text)="([^"]*[A-Za-z]{3}[^"]*)"', line)
@@ -233,16 +233,68 @@ print("\n".join(problems) or "ok")
 PY
 )
 same "guides.json: every text in en + de, every key used exists, every guide has its function" "$out" "ok"
+echo "Printers without a network (USB, already set up)"
+USB=$(mktemp -d)                                  # a fake /sys/bus/usb/devices: one printer with scanner, one mouse
+mkdir -p "$USB/1-2" "$USB/1-2:1.0" "$USB/1-2:1.1" "$USB/1-3" "$USB/1-3:1.0" "$USB/1-4" "$USB/1-4:1.0"
+echo 07 >"$USB/1-2:1.0/bInterfaceClass"; echo 07 >"$USB/1-2:1.1/bInterfaceClass"; echo 03 >"$USB/1-3:1.0/bInterfaceClass"; echo 07 >"$USB/1-4:1.0/bInterfaceClass"
+echo "Brother" >"$USB/1-2/manufacturer"; echo "QL-800" >"$USB/1-2/product"; echo "000J1Z123" >"$USB/1-2/serial"
+echo "Kyocera" >"$USB/1-4/manufacturer"; echo "Kyocera ECOSYS P2040dn" >"$USB/1-4/product"
+same "USB: finds printers only, each once, maker not doubled" "$(USB_SYS=$USB usb_printers)" $'Brother QL-800\t000J1Z123\nKyocera ECOSYS P2040dn\t'
+printf '#!/bin/sh\necho "device for Labels: usb://Brother/QL-800?serial=000J1Z123"\necho "device for Office: ipp://10.0.0.5/ipp/print"\n' >"$STUB/lpstat"; chmod 755 "$STUB/lpstat"
+out=$(PATH="$STUB:$PATH" USB_SYS=$USB PLAIN=1 local_printers)
+same "USB printer set up / not set up, plus the printers the computer knows" "$out" $'usb\tBrother QL-800\tLabels\nusb\tKyocera ECOSYS P2040dn\t\nknown\tLabels\tusb://Brother/QL-800?serial=000J1Z123\nknown\tOffice\tipp://10.0.0.5/ipp/print'
+out=$(PATH="$STUB:$PATH" USB_SYS=$USB local_printers 2>&1)
+has "USB printer in words" "$out" 'USB printer: Brother QL-800 – connected by USB cable, set up as "Labels"'
+has "USB printer not set up: says what to do" "$out" "Add it in your printer settings"
+printf '#!/bin/sh\n' >"$STUB/lpstat"                # now: no USB printer, nothing set up
+( PATH="$STUB:$PATH"; USB_SYS=$(mktemp -d); local_printers ) && bad "no local printer → returns 1" "returned 0" || ok "no local printer → returns 1"
+
+echo "Guided checks (internet, slow)"
+same "ping numbers" "$(printf '20 packets transmitted, 19 received, 5%% packet loss, time 3805ms\nrtt min/avg/max/mdev = 0.210/1.432/9.871/0.3 ms\n' | ping_stats)" "20 19 1.432 9.871"
+same "ping numbers when nothing answers" "$(printf '3 packets transmitted, 0 received, 100%% packet loss, time 2031ms\n' | ping_stats)" "3 0 - -"
+same "same address twice: two devices on one IP, and somebody on my IP" \
+  "$(printf '10.0.0.1\taa:aa:aa:aa:aa:01\tX\n10.0.0.7\taa:aa:aa:aa:aa:07\tX\n10.0.0.7\tbb:bb:bb:bb:bb:07\tY (DUP: 2)\n10.0.0.7\taa:aa:aa:aa:aa:07\tX\n10.0.0.20\tcc:cc:cc:cc:cc:20\tZ\n' | parse_dups 10.0.0.20)" \
+  $'10.0.0.20\tcc:cc:cc:cc:cc:20\n10.0.0.7\taa:aa:aa:aa:aa:07, bb:bb:bb:bb:bb:07'
+same "no address twice" "$(printf '10.0.0.1\taa:aa:aa:aa:aa:01\tX\n' | parse_dups 10.0.0.20)" ""
+same "DHCP servers from nmap, each once" "$(printf '| broadcast-dhcp-discover:\n|   Response 1 of 2:\n|     Server Identifier: 192.168.1.1\n|   Response 2 of 2:\n|     Server Identifier: 192.168.1.254\n|     Server Identifier: 192.168.1.1\n' | parse_dhcp_servers | paste -sd' ')" "192.168.1.1 192.168.1.254"
+same "terminal line for a warning" "$(st slow.ping warn-late "slow" "langsam" 30 2>&1)" "! slow"
+same "--plain line for the window" "$(PLAIN=1 st slow.ping warn-late "slow" "langsam" 30 40)" $'step\tslow.ping\twarn-late\t30\t40'
+# every step and result the engine can send must have its text in guides.json (title + result, both languages)
+out=$(python3 - "$HERE" <<'PY'
+import json, re, sys
+here = sys.argv[1]
+ui = json.load(open(here + "/guides.json", encoding="utf-8"))["ui"]
+engine = open(here + "/wirewalker", encoding="utf-8").read()
+used = set(re.findall(r'\bst ((?:internet|slow)\.[a-z]+) ([a-z-]+) "', engine))
+begun = set(re.findall(r'\bst_begin ((?:internet|slow)\.[a-z]+)', engine))
+problems = [f"{i}.{s}" for i, s in sorted(used) if f"{i}.{s}" not in ui] + [f"{i}.title" for i in sorted({i for i, _ in used} | begun) if f"{i}.title" not in ui]
+problems += [f"unused: {k}" for k in ui if k.startswith(("internet.", "slow.")) and not k.endswith((".title", ".todo", ".done")) and tuple(k.rsplit(".", 1)) not in used]
+problems += [f"todo without result: {k}" for k in ui if k.startswith(("internet.", "slow.")) and k.endswith(".todo") and k[:-5] not in ui]
+if len(used) < 30: problems.append(f"only {len(used)} results found – pattern broken?")
+print("\n".join(problems))
+PY
+)
+same "every result of the guided checks has a text for the window" "$out" ""
+if command -v ping >/dev/null && ping -c 1 -W 1 127.0.0.1 >/dev/null 2>&1; then    # the whole walk against this computer itself
+  out=$(WIREWALKER_ROUTE="127.0.0.1|lo" INTERNET_IPS=127.0.0.1 DNS_NAME=localhost PLAIN=1 do_internet 2>/dev/null | grep ^step | cut -f2,3 | paste -sd' ')
+  same "internet check: every step fine" "$out" $'internet.link\tok internet.address\tok internet.router\tok internet.internet\tok internet.dns\tok'
+  has "internet check in German" "$(WW_LANG=de WIREWALKER_ROUTE="127.0.0.1|lo" INTERNET_IPS=127.0.0.1 DNS_NAME=localhost do_internet 2>&1)" "Internet geht von diesem Computer aus"
+  has "internet check: name not found → says names are the problem" "$(WIREWALKER_ROUTE="127.0.0.1|lo" INTERNET_IPS=127.0.0.1 DNS_NAME=no-such-name.invalid do_internet 2>&1)" "names don't work"
+else
+  echo "  skip  internet check against this computer (no ping)"
+fi
+
 if python3 -c 'import gi; gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1"); from gi.repository import Adw' 2>/dev/null; then
   out=$(python3 - "$HERE" <<'PY'
 import importlib.machinery as m, importlib.util as u, sys
 loader = m.SourceFileLoader("wg", sys.argv[1] + "/wirewalker-gui")
 wg = u.module_from_spec(u.spec_from_loader("wg", loader)); loader.exec_module(wg)
 def hits(q): return ",".join(g["id"] for g in wg.GUIDES["guides"] if wg.Window.guide_matches(g, q))
-print(hits("drucker"), hits("printer"), hits("kabel langsam"), hits("SPS"), hits("rückgängig"), hits("xyzzy") or "none", sep="|")
+print(hits("drucker"), hits("printer"), hits("kabel langsam"), hits("SPS"), hits("rückgängig"), hits("xyzzy") or "none",
+      hits("internet geht nicht"), hits("slow"), hits("langsam"), sep="|")
 PY
 )
-  same "search finds guides in German and English" "$out" "printer,undo|printer,undo|cable|find,connect|undo|none"
+  same "search finds guides in German and English" "$out" "printer,undo|printer,undo|cable|find,connect|undo|none|internet|cable,slow|cable,slow"
   out=$(WIREWALKER_LANG=de python3 - "$HERE" <<'PY'
 import importlib.machinery as m, importlib.util as u, sys
 loader = m.SourceFileLoader("wg", sys.argv[1] + "/wirewalker-gui")
@@ -299,6 +351,15 @@ if [ "$(id -u)" = 0 ] && { ip link add wwtest0 type dummy 2>/dev/null || ip link
   out=$(bash "$HERE/wirewalker" --plain ports 2>/dev/null)
   has "ports --plain lists the port, changeable" "$out" $'wwtest0\t'
   [ "$(cut -f5 <<<"$out")" = 1 ] && ok "ports --plain: changeable = 1" || bad "ports changeable" "$out"
+  # internet check against a router that isn't there (WIREWALKER_ROUTE = "router|port" instead of the real way out)
+  ip addr flush dev wwtest0; ip addr add 10.9.8.7/24 dev wwtest0
+  out=$(WIREWALKER_ROUTE="10.9.8.1|wwtest0" INTERNET_IPS=127.0.0.1 DNS_NAME=localhost PLAIN=1 do_internet 2>/dev/null | grep ^step | cut -f2,3 | paste -sd' ')
+  same "internet check: router silent, rest fine → says exactly that" "$out" $'internet.link\tok internet.address\tok internet.router\tbad internet.internet\tok internet.dns\tok'
+  (WIREWALKER_ROUTE="10.9.8.1|wwtest0" INTERNET_IPS=127.0.0.1 DNS_NAME=localhost do_internet >/dev/null 2>&1) && bad "internet check: a problem → exit 1" "exit 0" || ok "internet check: a problem → exit 1"
+  has "internet check: nothing answers → points at the router" "$(WIREWALKER_ROUTE="10.9.8.1|wwtest0" INTERNET_IPS=10.9.8.2 do_internet 2>&1)" "The router itself does not answer"
+  has "internet check: fixed IP without router" "$(WIREWALKER_ROUTE="|wwtest0" do_internet 2>&1)" "knows no router"
+  ip addr flush dev wwtest0
+  has "internet check: no address" "$(WIREWALKER_ROUTE="|wwtest0" do_internet 2>&1)" "no address"
   ip link del wwtest0
   unset WIREWALKER_PORTS ASSUME_YES
 else

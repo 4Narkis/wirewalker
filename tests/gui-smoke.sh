@@ -13,7 +13,7 @@ printf '192.168.10.199/24  Site A\n10.1.40.199/24  Site B\n' >"$HOME/.config/wir
 fail=0
 for lang in en de; do
 export WIREWALKER_LANG=$lang
-for page in start guide-printer guide-undo printers ip cable history tools; do
+for page in start guide-printer guide-undo guide-internet guide-slow printers ip cable history tools; do
   name=$page; [ "$lang" = en ] || name="$page-$lang"
   log="$OUT/$name.log"
   # shellcheck disable=SC2016  # $1 $2 $3 belong to the inner bash
