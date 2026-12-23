@@ -135,7 +135,7 @@ same "every message has a German text next to it" "$out" ""
 same "German help lists the same commands as the English one" \
   "$(WIREWALKER_LANG=de bash "$HERE/wirewalker" help | grep -oE '^  wirewalker [a-z-]+( add)?' | awk '{print $2 $3}' | sort | paste -sd' ')" \
   "$(bash "$HERE/wirewalker" help | grep -oE '^  wirewalker [a-z-]+( add)?' | awk '{print $2 $3}' | sort | paste -sd' ')"
-same "help has all 20 command lines" "$(bash "$HERE/wirewalker" help | grep -cE '^  wirewalker ')" "20"
+same "help has all 21 command lines" "$(bash "$HERE/wirewalker" help | grep -cE '^  wirewalker ')" "21"
 
 echo "Printer finder (wirewalker-printers)"
 pyt() { python3 - "$HERE" <<<"$1"; }
@@ -233,6 +233,59 @@ print("\n".join(problems) or "ok")
 PY
 )
 same "guides.json: every text in en + de, every key used exists, every guide has its function" "$out" "ok"
+echo "Root rights (sudo)"
+# Promise in the README: everything that needs root goes through run_root / root_ready – nowhere else.
+out=$(awk '/^(run_root|root_ready)\(\)/ {inside = 1} inside && /^}/ {inside = 0; next} !inside && !/^[[:space:]]*#/' "$HERE/wirewalker" \
+  | grep -nE '(^|[^[:alnum:]_"-])(sudo|pkexec|su -c|doas)[[:space:]]+[-"$[:alnum:]]' | grep -vE '(good|problem|tell|msg|yes|st [a-z.]+ [a-z-]+) "' || true)
+same "sudo is used only inside run_root and root_ready" "$out" ""
+same "the window, the printer search and the updater never call sudo themselves" \
+  "$(grep -nE '(subprocess|os\.(system|popen|exec)).*\b(sudo|pkexec|doas)\b' "$HERE/wirewalker-gui" "$HERE/wirewalker-printers" "$HERE/wirewalker-update" || true)" ""
+# the README table "What runs as root" must name every program that run_root starts
+# shellcheck disable=SC2016  # the $ in the patterns are plain text
+out=$(grep -oE 'run_root ("\$\(find_tool [a-z-]+|"\$[a-z]+"|timeout "\$[A-Z_]+" "\$\(find_tool [a-z-]+|ip |"\$\{cmd)' "$HERE/wirewalker" \
+  | sed -E 's/.*find_tool //; s/run_root "\$arp"/arp-scan/; s/run_root "\$lp"/lpadmin/; s/run_root ip /ip/; s/run_root "\$\{cmd/package manager/' | sort -u)
+while IFS= read -r prog; do
+  has "README 'What runs as root' names: $prog" "$(sed -n '/^## What runs as root/,/^## [^W]/p' "$HERE/README.md")" "$prog"
+done <<<"$out"
+same "programs started as root (if this changes, update the README table)" "$(paste -sd, <<<"$out")" "arp-scan,ip,lpadmin,nmap,package manager,tcpdump"
+
+echo "Updater (wirewalker-update)"
+UP=$(mktemp -d)                                    # a fake release 99.0.0 in a folder, and an installed Wirewalker in a fake home
+mkdir -p "$UP/src" "$UP/build/wirewalker" "$UP/home"
+cp "$HERE"/{wirewalker,wirewalker-gui,wirewalker-printers,wirewalker-update,guides.json,install.sh,wirewalker.desktop} "$UP/build/wirewalker/"
+sed -i 's/^VERSION=".*"/VERSION="99.0.0"/' "$UP/build/wirewalker/wirewalker"
+tar -C "$UP/build" -czf "$UP/src/wirewalker.tar.gz" wirewalker
+printf '# Changelog\n\n## 99.0.0 – test release (01.01.2099)\n- first line\n- second line\n\n## 0.1.0 – old\n- old\n' >"$UP/changelog"
+python3 "$HERE/tools/latest-json.py" 99.0.0 "$UP/src/wirewalker.tar.gz" "$UP/changelog" >"$UP/src/wirewalker-latest.json"
+(python3 "$HERE/tools/latest-json.py" 98.0.0 "$UP/src/wirewalker.tar.gz" "$UP/changelog" >/dev/null 2>&1) && bad "release info refuses a changelog about another version" "accepted" || ok "release info refuses a changelog about another version"
+up() { ( export HOME="$UP/home" XDG_CONFIG_HOME="$UP/home/.config" XDG_STATE_HOME="$UP/home/.local/state" XDG_DATA_HOME="$UP/home/.local/share" WIREWALKER_UPDATE_SOURCE="${SRC:-$UP/src}"; "$@" 2>&1 ); }
+(cd "$HERE" && up bash install.sh </dev/null >/dev/null 2>&1)
+mkdir -p "$UP/home/.config/wirewalker"; echo "10.0.0.5/24 Keep me" >"$UP/home/.config/wirewalker/favourites"
+W="$UP/home/.local/bin/wirewalker"
+same "update --check: sees the newer version and its notes" "$(up bash "$W" --plain update --check)" $'update\t99.0.0\t99.0.0 – test release (01.01.2099)\\n- first line\\n- second line'
+has "update --check in words" "$(up bash "$W" update --check)" "Wirewalker 99.0.0 is out (you have $VERSION)"
+has "update --check in German" "$(WIREWALKER_LANG=de up bash "$W" update --check)" "Wirewalker 99.0.0 ist da"
+cp "$UP/src/wirewalker-latest.json" "$UP/good.json"
+sed -i 's/"sha256": "..../"sha256": "0000/' "$UP/src/wirewalker-latest.json"
+has "damaged download (wrong checksum) is not installed" "$(up bash "$W" update)" "checksum wrong"
+same "… and the old version is still there" "$(up bash "$W" --version)" "wirewalker $VERSION"
+cp "$UP/good.json" "$UP/src/wirewalker-latest.json"
+mkdir -p "$UP/evil/src" "$UP/evil/b/wirewalker"; echo x >"$UP/evil/b/outside"; cp "$UP/build/wirewalker/wirewalker" "$UP/evil/b/wirewalker/"
+tar -C "$UP/evil/b" -czf "$UP/evil/src/wirewalker.tar.gz" wirewalker outside
+python3 "$HERE/tools/latest-json.py" 99.0.0 "$UP/evil/src/wirewalker.tar.gz" "$UP/changelog" >"$UP/evil/src/wirewalker-latest.json"
+has "download with a file outside its folder is refused" "$(SRC="$UP/evil/src" up bash "$W" update)" "doesn't belong there"
+has "plain http source is refused" "$(SRC="http://example.org/x" up bash "$W" update --check)" "unreadable"
+has "source not reachable: says so, exit 1" "$(SRC="$UP/nowhere" up bash "$W" update --check; echo "rc=$?")" "rc=1"
+mkdir -p "$UP/dev/.git"; cp "$HERE"/{wirewalker,wirewalker-update} "$UP/dev/"
+has "git folder: refuses, says git pull" "$(up bash "$UP/dev/wirewalker" update)" "git pull"
+mkdir -p "$UP/other"; cp "$HERE"/{wirewalker,wirewalker-update} "$UP/other/"
+has "not installed by install.sh: refuses" "$(up bash "$UP/other/wirewalker" update)" "not installed by install.sh"
+same "update: installs the new version" "$(up bash "$W" --plain update)" $'installed\t99.0.0'
+same "… the installed program is the new one" "$(up bash "$W" --version)" "wirewalker 99.0.0"
+same "… favourites untouched" "$(cat "$UP/home/.config/wirewalker/favourites")" "10.0.0.5/24 Keep me"
+has "… and now it is the newest" "$(up bash "$W" update)" "newest version (99.0.0)"
+rm -rf "$UP"
+
 echo "Printers without a network (USB, already set up)"
 USB=$(mktemp -d)                                  # a fake /sys/bus/usb/devices: one printer with scanner, one mouse
 mkdir -p "$USB/1-2" "$USB/1-2:1.0" "$USB/1-2:1.1" "$USB/1-3" "$USB/1-3:1.0" "$USB/1-4" "$USB/1-4:1.0"

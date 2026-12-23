@@ -7,6 +7,11 @@ cd "$(dirname "$0")/.." || exit 1
 OUT=${1:-/tmp/wirewalker-gui-smoke}
 mkdir -p "$OUT"
 export HOME=$OUT/home WIREWALKER_ENGINE=$PWD/wirewalker GDK_BACKEND=x11 GTK_A11Y=none NO_AT_BRIDGE=1
+# the window looks for updates when it opens → give it a folder with a fake newer version (no internet in the test);
+# the start page must then show the "⬆ Update 99.0.0" button
+mkdir -p "$OUT/updates"
+printf '{"version": "99.0.0", "sha256": "%064d", "notes": "99.0.0 – test release"}\n' 0 >"$OUT/updates/wirewalker-latest.json"
+export WIREWALKER_UPDATE_SOURCE=$OUT/updates
 mkdir -p "$HOME/.config/wirewalker"
 printf '192.168.10.199/24  Site A\n10.1.40.199/24  Site B\n' >"$HOME/.config/wirewalker/favourites"
 

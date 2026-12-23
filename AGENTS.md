@@ -9,7 +9,9 @@ Read this first, then `README.md`. This file wins over general habits.
 | `wirewalker-gui` | The window (Python, GTK4 + libadwaita ≥ 1.5). Only a face: runs `wirewalker --plain …`. Never does network work itself. |
 | `guides.json` | Every text of the window's start screen and guides, English + German, and the guide tiles (id, icon, keywords). Installed to `~/.local/share/wirewalker/`. A new guide = a tile here + a `guide_<id>(run)` function in `wirewalker-gui`. |
 | `wirewalker-printers` | Printer search (Python, standard library only). Called by the engine (`wirewalker printers`). |
-| `install.sh` | Copies the three programs to `~/.local/bin` + app launcher entry, then `wirewalker setup --gui`. |
+| `wirewalker-update` | The updater (Python, standard library only). Called by the engine (`wirewalker update`). **Where updates come from: `SOURCE` at its top.** |
+| `tools/latest-json.py` | Developer tool: writes `wirewalker-latest.json` for a release (the updater reads it). Used by the release workflow. |
+| `install.sh` | Copies the four programs to `~/.local/bin` + app launcher entry, then `wirewalker setup --gui`. |
 | `tests/run.sh` | All tests, one command (`sudo bash tests/run.sh`). `tests/gui-smoke.sh` opens every window page on a virtual screen. `tests/fake-printer.py` pretends to be printers. |
 | `.github/workflows/test.yml` | Runs on every pull request: shellcheck, pyflakes, tests, window test, 6 distros in clean containers. |
 | `.github/workflows/release.yml` | A tag `vX.Y.Z` (must match `VERSION` in `wirewalker`) builds the downloads on the Releases page. |
@@ -30,7 +32,9 @@ Read this first, then `README.md`. This file wins over general habits.
 - These checks only look and count. They contact nothing outside except the servers named in the settings (`INTERNET_IPS`, `DNS_NAME`).
 - Language rule, the same in window and engine: `WIREWALKER_LANG` → language saved by the window (`~/.config/wirewalker/settings`) → system language → English.
 - A guide never assumes: if there is a choice (which connection, which network), it asks. Every step ends with ✓ / ✗ / ! / i, and a ✗ always comes with "What you can do".
-- Standard library only in Python. No downloads at runtime.
+- Standard library only in Python. **No downloads at runtime – one exception: the updater.** It contacts only `SOURCE` (https or a folder), only when the window opens (can be switched off) or when the user asks, and sends nothing. Nothing else may contact the internet by itself.
+- **Root only through `run_root` / `root_ready`** in `wirewalker` (the test checks it). A new program started as root also goes into the README table "What runs as root" (the test compares the list).
+- A new file that must be installed goes into `install.sh` (install + uninstall), the `cp` line of `release.yml` and the updater test.
 - New program needed → add it to `TOOLS` in `wirewalker` with the package name per distro; the distro test checks it.
 - One feature per pull request. Version bump in `wirewalker` (`VERSION=`) + `CHANGELOG.md`.
 
@@ -50,4 +54,6 @@ Read this first, then `README.md`. This file wins over general habits.
 | 22.12.2026 | Engine texts stand next to each other in the script (`good "English" "Deutsch"`), not in a separate file | The engine must work alone (one file, before anything is installed); both texts in one place can't drift apart. A third language will need a text file – decide then |
 | 22.12.2026 | "It should search anything and everything, that's why it's Wirewalker" – the printer search also shows USB printers and the ones already set up | Author, after a search on site found nothing: the printer hung on a USB cable |
 | 22.12.2026 | USB printers are found and explained, but not added by Wirewalker | They usually need the maker's driver – picking drivers is the printer settings' job |
+| 23.12.2026 | Updater like ASi Studio: looks at start and on request, one click installs; source in one line | Author's wish. Most users will never run the install line again |
+| 23.12.2026 | README table "What runs as root" + a test that keeps it true | Anyone can check in a minute what gets root rights – the answer to "can I trust a tool that asks for sudo?" |
 | 22.12.2026 | `--plain` data and undo files stay English, translated only when shown | The window and old undo files must keep working whatever language is set |

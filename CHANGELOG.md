@@ -2,6 +2,14 @@
 
 Version rule: 0.ROUND.FIX – a new round of features raises the middle number, fixes the last one. 1.0 after real-site proof.
 
+## 0.7.0 – updates with one click (23.12.2026)
+- **Built-in updater.** When a newer version is out, the window shows "⬆ Update" at the top: one click shows what is new, installs it and restarts the window. No password needed; favourites, scans and history are not touched. Terminal: `wirewalker update` (`--check` only looks).
+- The window looks for updates when it opens (menu: "Look for updates at start" switches that off) and when you choose "Check for updates". This is the only time Wirewalker contacts the internet by itself: one small file from the GitHub releases, nothing about you is sent.
+- Safe: installs only when the checksum matches, the version is really newer and the download contains nothing outside its folder. Refuses git folders (use `git pull`) and installs it didn't make (package manager).
+- **README: "What runs as root"** – the six programs that ever get root rights, and why. A test fails if `sudo` is used anywhere outside `run_root`.
+- For developers: where updates come from is one line (`SOURCE`) at the top of the new file `wirewalker-update` – GitHub releases, your own https server, or a folder. The release now also publishes `wirewalker-latest.json` (built by `tools/latest-json.py`). 154 tests.
+- Versions before 0.7.0 have no updater: install this one once with the install line.
+
 ## 0.6.0 – internet, slow network, printers everywhere (22.12.2026)
 - **New guide "The internet doesn't work"** (`wirewalker internet`, menu `i`): connection → address from the router → router answers → internet reachable → names (DNS). Stops where it breaks and says what to do and who has to fix it. Contacts only 9.9.9.9 / 1.1.1.1 (ping) and looks up example.com – changeable at the top of `wirewalker`.
 - **New guide "The network is slow"** (`wirewalker slow`, menu `s`): cable speed / Wi-Fi signal, 20 pings to the router (loss, answer time), the same address used twice, several DHCP servers, broadcast storm (cable loop). Looks and counts only. The limits (what counts as slow) are settings at the top of `wirewalker`.
