@@ -18,6 +18,7 @@
 #   wirewalker fav add      save an IP as a favourite
 #   wirewalker tools        which programs wirewalker uses, and which are installed
 #   wirewalker setup        install all missing programs in one go
+#   wirewalker update       look for a newer Wirewalker and install it (update --check only looks)
 #   wirewalker join IP      give this computer a free IP in a device's subnet (device .10 → you .199)
 #   wirewalker history      list of IP changes (what undo can bring back)
 #   wirewalker gui          open the window
@@ -37,7 +38,7 @@
 # HOW THIS IS BUILT: settings, the tool list, language (every text English + German), small helpers, one function per job, the command list at the bottom.
 
 set -u
-VERSION="0.6.0"
+VERSION="0.7.0"
 
 # ------------------------------------------------------------------ settings
 PROFILE="Direct cable"                                   # NetworkManager profile name
@@ -1280,12 +1281,53 @@ menu() {
   done
 }
 
+# ------------------------------------------------------------------ update
+# do_update [--check] – the work is done by wirewalker-update (where updates come from: SOURCE at the top of that file).
+# Needs no root: it only replaces the files in ~/.local/bin. Favourites, scans, history and undo files are not touched.
+# --plain passes the helper's line on: current<TAB>version · update<TAB>version<TAB>notes · installed<TAB>version
+do_update() {
+  local me here helper out kind a b
+  me=$(readlink -f "${BASH_SOURCE[0]}"); here=$(dirname "$me"); helper="$here/wirewalker-update"
+  [ -r "$helper" ] || { problem "wirewalker-update not found next to wirewalker – reinstall with ./install.sh" "wirewalker-update nicht neben wirewalker gefunden – neu installieren mit ./install.sh"; exit 1; }
+  need python3
+  if [ "${1:-}" = --check ]; then out=$(python3 "$helper" check "$VERSION")
+  else
+    [ "$PLAIN" = 1 ] || tell "Looking for a newer version…" "Suche nach einer neueren Version…"
+    out=$(python3 "$helper" install "$VERSION" "$here")
+  fi
+  IFS=$'\t' read -r kind a b <<<"$out"
+  case "$kind" in
+    current)   if [ "$PLAIN" = 1 ]; then emit current "$a"; else good "you have the newest version ($a)" "du hast die neueste Version ($a)"; fi ;;
+    update)    if [ "$PLAIN" = 1 ]; then emit update "$a" "$b"
+               else
+                 msg "${B}!${N} Wirewalker $a is out (you have $VERSION). Install it: wirewalker update" "${B}!${N} Wirewalker $a ist da (du hast $VERSION). Installieren: wirewalker update"
+                 [ -z "$b" ] || printf '%b\n' "${b//%/%%}" | sed 's/^/  /'
+               fi ;;
+    installed) if [ "$PLAIN" = 1 ]; then emit installed "$a"; else good "updated to $a (was $VERSION). Your favourites and history are untouched." "aktualisiert auf $a (vorher $VERSION). Favoriten und Verlauf sind unverändert."; fi ;;
+    error)
+      case "$a" in
+        OFFLINE)       problem "can't reach the update source – no internet? ($b)" "die Update-Quelle ist nicht erreichbar – kein Internet? ($b)" ;;
+        BAD_SOURCE)    problem "the update source answers with something unreadable ($b)" "die Update-Quelle antwortet mit etwas Unlesbarem ($b)" ;;
+        TOO_BIG)       problem "the download is far too big – not installed" "der Download ist viel zu groß – nicht installiert" ;;
+        CHECKSUM)      problem "the download is damaged or was changed (checksum wrong) – not installed. Try again later" "der Download ist beschädigt oder wurde verändert (Prüfsumme falsch) – nicht installiert. Später nochmal versuchen" ;;
+        UNSAFE)        problem "the download contains something that doesn't belong there ($b) – not installed" "der Download enthält etwas, das dort nicht hingehört ($b) – nicht installiert" ;;
+        MISMATCH)      problem "the download is not the announced version ($b) – not installed" "der Download ist nicht die angekündigte Version ($b) – nicht installiert" ;;
+        GIT)           problem "this Wirewalker runs from a git folder ($b) – update it with: git pull" "dieses Wirewalker läuft aus einem Git-Ordner ($b) – aktualisieren mit: git pull" ;;
+        NOT_INSTALLED) problem "this Wirewalker was not installed by install.sh ($b) – update it the way it was installed (package manager, or your own repo)" "dieses Wirewalker wurde nicht mit install.sh installiert ($b) – aktualisier es so, wie es installiert wurde (Paketverwaltung oder dein eigenes Repo)" ;;
+        INSTALL)       problem "the new version's install.sh failed: $b – the old version is still there" "install.sh der neuen Version ist fehlgeschlagen: $b – die alte Version ist noch da" ;;
+        *)             problem "update failed: $a $b" "Update fehlgeschlagen: $a $b" ;;
+      esac
+      return 1 ;;
+    *) problem "update failed: no answer from wirewalker-update" "Update fehlgeschlagen: keine Antwort von wirewalker-update"; return 1 ;;
+  esac
+}
+
 # ------------------------------------------------------------------ help
 # show_help [commands] – English: the comment at the top of this file. German: the text below.
 # A new command goes into BOTH (the test compares the command names).
 show_help() {
   if [ "$WW_LANG" != de ]; then
-    if [ "${1:-}" = commands ]; then sed -n '5,24p' "$0"; else sed -n '2,37p' "$0"; fi | sed 's/^# \{0,1\}//'
+    if [ "${1:-}" = commands ]; then sed -n '5,25p' "$0"; else sed -n '2,38p' "$0"; fi | sed 's/^# \{0,1\}//'
     return
   fi
   [ "${1:-}" = commands ] || printf '%s\n%s\n\n' "Wirewalker – läuft das Kabel ab und sagt dir, was dran hängt. Für die Arbeit vor Ort: Geräte finden, feste IP setzen, Kabel und Gerät prüfen." "https://github.com/4Narkis/wirewalker · MIT-Lizenz"
@@ -1306,6 +1348,7 @@ show_help() {
   wirewalker fav add      IP als Favorit speichern
   wirewalker tools        welche Programme wirewalker nutzt und welche installiert sind
   wirewalker setup        alle fehlenden Programme in einem Rutsch installieren
+  wirewalker update       nach einer neueren Version suchen und sie installieren (update --check schaut nur)
   wirewalker join IP      diesem Computer eine freie IP im Subnetz eines Geräts geben (Gerät .10 → du .199)
   wirewalker history      Liste der Änderungen (was Rückgängig zurückholen kann)
   wirewalker gui          das Fenster öffnen
@@ -1360,6 +1403,7 @@ main() {
     fav)             case "${2:-}" in add) shift 2; fav_add "$@" ;; del) fav_del "${3:-}" ;; *) fav_list ;; esac ;;
     tools)           do_tools "${2:-}" ;;
     setup)           do_setup "${2:-}" ;;
+    update)          do_update "${2:-}" ;;
     join)            [ -n "${2:-}" ] || { problem "wirewalker join 192.168.0.10  (the device's IP)" "wirewalker join 192.168.0.10  (die IP des Geräts)"; exit 1; }; join_ip "$2" ;;
     ports)           do_ports ;;
     history)         do_history ;;

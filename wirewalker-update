@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""wirewalker-update – looks for a newer Wirewalker and installs it.
+
+What it does:   asks the update source for its newest version; on "install" downloads it, checks it, runs its install.sh.
+What it doesn't: need root · touch favourites, scans, history, undo files · run inside a git folder (developers use git pull)
+                 · update a Wirewalker that a package manager installed (that one updates through the package manager).
+Who calls it:   wirewalker update [--check]   (the window calls that too). Standard library only.
+
+  wirewalker-update check   CURRENT_VERSION
+  wirewalker-update install CURRENT_VERSION FOLDER_OF_THE_RUNNING_WIREWALKER
+
+Answers with ONE tab-separated line (the engine turns it into words, English + German):
+  current<TAB>VERSION                 you have the newest
+  update<TAB>VERSION<TAB>NOTES        a newer one exists (line breaks in NOTES are written as \\n)
+  installed<TAB>VERSION               done
+  error<TAB>CODE<TAB>DETAIL           CODE: OFFLINE BAD_SOURCE TOO_BIG CHECKSUM UNSAFE MISMATCH GIT NOT_INSTALLED INSTALL
+"""
+import hashlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.error
+import urllib.request
+
+# ╔══════════════════════════════════════════════════════════════════════════════════════════════╗
+# ║  CHANGE HERE – where updates come from. Change this, nothing else.                           ║
+# ╚══════════════════════════════════════════════════════════════════════════════════════════════╝
+# SOURCE: an https address or a folder (e.g. /mnt/share/wirewalker) that holds two files:
+#   wirewalker-latest.json   {"version": "0.7.1", "sha256": "<of the tarball>", "notes": "what is new"}
+#   wirewalker.tar.gz        the download; everything in it sits in a folder "wirewalker/" with install.sh
+# The release workflow (.github/workflows/release.yml) builds both for every tag.
+# Examples:  "https://github.com/4Narkis/wirewalker/releases/latest/download"   (GitHub releases, the default)
+#            "https://updates.example.org/wirewalker"                           (your own server)
+#            "/mnt/office/wirewalker"                                           (a folder on a share – no internet needed)
+SOURCE = "https://github.com/4Narkis/wirewalker/releases/latest/download"
+TIMEOUT_S = 6                      # seconds to wait for the source; the window must not hang when you are offline
+MAX_BYTES = 20 * 1024 * 1024       # biggest download accepted (Wirewalker is < 1 MB); protects against a wrong file
+INSTALL_DIR = "~/.local/bin"       # where install.sh puts Wirewalker; only a Wirewalker living here is updated
+# ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+SOURCE = os.environ.get("WIREWALKER_UPDATE_SOURCE") or SOURCE     # the tests point this at a folder
+INFO_FILE = "wirewalker-latest.json"
+TAR_FILE = "wirewalker.tar.gz"
+
+
+class Problem(Exception):
+    """A short code (see the top of this file) plus a detail for the message."""
+
+    def __init__(self, code, detail=""):
+        super().__init__(code)
+        self.code, self.detail = code, str(detail)
+
+
+def fetch(name):
+    """One file from SOURCE as bytes. https or a folder – plain http is refused (anybody on the way could change it)."""
+    try:
+        if SOURCE.startswith("https://"):
+            with urllib.request.urlopen(f"{SOURCE.rstrip('/')}/{name}", timeout=TIMEOUT_S) as answer:
+                data = answer.read(MAX_BYTES + 1)
+        elif "://" in SOURCE:
+            raise Problem("BAD_SOURCE", "only https:// or a folder")
+        else:
+            with open(os.path.join(os.path.expanduser(SOURCE), name), "rb") as f:
+                data = f.read(MAX_BYTES + 1)
+    except Problem:
+        raise
+    except urllib.error.HTTPError as e:                               # the server is there, the file is not
+        raise Problem("BAD_SOURCE", f"{name}: HTTP {e.code}") from e
+    except Exception as e:      # no network, file missing, timeout … all mean: can't reach the source now
+        raise Problem("OFFLINE", e) from e
+    if len(data) > MAX_BYTES:
+        raise Problem("TOO_BIG", name)
+    return data
+
+
+def number(version):
+    """'0.7.1' → (0, 7, 1), so 0.10.0 counts as newer than 0.9.0."""
+    try:
+        return tuple(int(part) for part in version.strip().split("."))
+    except (ValueError, AttributeError) as e:
+        raise Problem("BAD_SOURCE", f"version '{version}'") from e
+
+
+def newest():
+    """What the source offers: {'version', 'sha256', 'notes'}."""
+    try:
+        info = json.loads(fetch(INFO_FILE).decode("utf-8"))
+        number(info["version"])
+        if len(info["sha256"]) != 64:
+            raise ValueError("sha256")
+    except Problem:
+        raise
+    except Exception as e:
+        raise Problem("BAD_SOURCE", e) from e
+    return info
+
+
+def unpack(data, folder):
+    """Unpacks the tarball into `folder`. Only plain files and folders below wirewalker/ – nothing may land outside."""
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+        for member in tar.getmembers():
+            name = member.name
+            inside = name == "wirewalker" or name.startswith("wirewalker/")
+            if not inside or ".." in name.split("/") or not (member.isfile() or member.isdir()):
+                raise Problem("UNSAFE", name)
+        if hasattr(tarfile, "data_filter"):                           # newer Python: its own safety filter on top
+            tar.extractall(folder, filter="data")
+        else:
+            tar.extractall(folder)                                    # every member was checked above
+    return os.path.join(folder, "wirewalker")
+
+
+def version_in(folder):
+    with open(os.path.join(folder, "wirewalker"), encoding="utf-8") as f:
+        for line in f:
+            if line.startswith('VERSION="'):
+                return line.split('"')[1]
+    return ""
+
+
+def install(current, running_in):
+    here = os.path.realpath(running_in)
+    if os.path.exists(os.path.join(here, ".git")):
+        raise Problem("GIT", here)
+    if here != os.path.realpath(os.path.expanduser(INSTALL_DIR)):
+        raise Problem("NOT_INSTALLED", here)
+    info = newest()
+    if number(info["version"]) <= number(current):
+        return f"current\t{current}"
+    data = fetch(TAR_FILE)
+    if hashlib.sha256(data).hexdigest() != info["sha256"].lower():
+        raise Problem("CHECKSUM", TAR_FILE)
+    with tempfile.TemporaryDirectory(prefix="wirewalker-update-") as tmp:
+        folder = unpack(data, tmp)
+        if version_in(folder) != info["version"]:                     # the tarball is not what the info file promised
+            raise Problem("MISMATCH", f"{version_in(folder) or '?'} / {info['version']}")
+        done = subprocess.run(["bash", "install.sh"], cwd=folder, stdin=subprocess.DEVNULL,   # no terminal → asks nothing
+                              capture_output=True, text=True, check=False)
+        if done.returncode != 0:
+            raise Problem("INSTALL", (done.stderr or done.stdout).strip().splitlines()[-1:] or "install.sh")
+    return f"installed\t{info['version']}"
+
+
+def check(current):
+    info = newest()
+    if number(info["version"]) <= number(current):
+        return f"current\t{current}"
+    notes = str(info.get("notes", "")).replace("\t", " ").replace("\r", "").replace("\n", "\\n")
+    return f"update\t{info['version']}\t{notes}"
+
+
+def main(args):
+    try:
+        if len(args) == 2 and args[0] == "check":
+            print(check(args[1]))
+        elif len(args) == 3 and args[0] == "install":
+            print(install(args[1], args[2]))
+        else:
+            print(__doc__.strip(), file=sys.stderr)
+            return 2
+    except Problem as p:
+        print(f"error\t{p.code}\t{p.detail}".replace("\n", " "))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -23,7 +23,7 @@ It follows your system's light or dark style.
 <details><summary>Terminal menu (<code>wirewalker</code>)</summary>
 
 ```text
-wirewalker 0.6.0
+wirewalker 0.7.0
   · enx00e04c680123 (USB adapter, cable plugged in) · now: 192.168.10.199/24
  FIND
   1  Scan: who is on this network? (IP + maker + name)
@@ -95,6 +95,31 @@ Then search **Wirewalker** in your app launcher (opens the window), or type `wir
 
 Remove: `./install.sh --uninstall` (your favourites, scans and undo history stay).
 
+## Updates
+
+When a newer version is out, the window shows **⬆ Update** at the top. One click shows what is new and installs it – no password needed, your favourites, scans and history are not touched, the window restarts by itself. In the terminal: `wirewalker update` (`wirewalker update --check` only looks).
+
+- The window looks once when it opens. Switch that off in the menu ("Look for updates at start"); "Check for updates" in the menu always works.
+- That look is the **only** time Wirewalker contacts the internet by itself. It fetches one small file from this project's GitHub releases and sends nothing about you.
+- The download is only installed if its checksum matches and it is really newer. This protects against a broken or swapped download – not against somebody taking over the GitHub account.
+- Installed with git (`git clone`)? Then update with `git pull`; the updater leaves git folders alone.
+- Your own update source (a server or a folder on a share, no internet needed): one line at the top of `wirewalker-update`.
+
+## What runs as root
+
+Wirewalker asks for your password only for the jobs below. In the code every one of them goes through **one** function, `run_root` in the file `wirewalker` – check it yourself: `grep -n run_root wirewalker`. A test fails if `sudo` ever shows up anywhere else.
+
+| Runs as root | Why | When |
+|---|---|---|
+| your package manager (`pacman`, `apt-get`, `dnf`, `zypper`) | install the missing programs | only `wirewalker setup`, after you said yes |
+| `ip addr add` / `ip addr flush` | set or remove a temporary address on the free cable port | Fixed IP, Join, Undo – when NetworkManager doesn't manage the port |
+| `arp-scan` | ask every address "who is there?" | Scan, "same address twice" |
+| `tcpdump` | read what arrives on the cable (ARP, the switch's name, packets to everybody) | Listen, Cable check, "network is slow" |
+| `nmap` | ask "who hands out addresses?" (one DHCP question) | "network is slow" |
+| `lpadmin` | add or remove a printer | Add printer, Undo |
+
+Everything else runs as you: the window, the printer search, the internet check, the device check, the updater. The window never starts anything as root itself – it only hands your password to `sudo` when `sudo` asks.
+
 ## Works on
 
 Every pull request is tested automatically in clean containers: **Arch, Debian, Ubuntu, Fedora, openSUSE Tumbleweed, openSUSE Leap 16** – install all tools and the window's packages, check every one is found, run the tests. On Ubuntu the window is also opened on a virtual screen and every page is checked.
@@ -141,6 +166,8 @@ Every pull request is tested automatically in clean containers: **Arch, Debian, 
 | `wirewalker undo` · `wirewalker history` | undo the last change · list of changes |
 | `wirewalker fav` · `wirewalker fav add` | list · add favourites |
 | `wirewalker tools` · `wirewalker setup [--gui]` | list tools · install missing ones (and the window's) |
+| `wirewalker internet` · `wirewalker slow` | internet doesn't work · network is slow: step-by-step checks |
+| `wirewalker update` · `wirewalker update --check` | install the newest version · only look |
 
 For scripts: `--plain` gives tab-separated data and never asks, `--port NAME`, `--yes`. The window uses exactly this.
 

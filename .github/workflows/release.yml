@@ -23,10 +23,13 @@ jobs:
       - name: build the download
         run: |
           mkdir -p dist/wirewalker
-          cp wirewalker wirewalker-gui wirewalker-printers guides.json install.sh wirewalker.desktop README.md LICENSE CHANGELOG.md AGENTS.md dist/wirewalker/
+          cp wirewalker wirewalker-gui wirewalker-printers wirewalker-update guides.json install.sh wirewalker.desktop README.md LICENSE CHANGELOG.md AGENTS.md dist/wirewalker/
           tar -C dist -czf dist/wirewalker.tar.gz wirewalker
           cp dist/wirewalker.tar.gz "dist/wirewalker-${GITHUB_REF_NAME#v}.tar.gz"
           (cd dist && sha256sum wirewalker*.tar.gz > SHA256SUMS)
+          # for the built-in updater (wirewalker-update): newest version, checksum, and what is new (top entry of CHANGELOG.md)
+          python3 tools/latest-json.py "${GITHUB_REF_NAME#v}" dist/wirewalker.tar.gz CHANGELOG.md > dist/wirewalker-latest.json
+          cat dist/wirewalker-latest.json
       - name: publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -38,5 +41,5 @@ jobs:
           ```
           Or download `wirewalker.tar.gz` below, unpack it and run `./install.sh`.
           NOTES
-          gh release create "$GITHUB_REF_NAME" dist/wirewalker.tar.gz dist/wirewalker-*.tar.gz dist/SHA256SUMS \
+          gh release create "$GITHUB_REF_NAME" dist/wirewalker.tar.gz dist/wirewalker-*.tar.gz dist/SHA256SUMS dist/wirewalker-latest.json \
             --title "Wirewalker ${GITHUB_REF_NAME#v}" --notes-file notes.md --generate-notes

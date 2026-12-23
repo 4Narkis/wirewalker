@@ -309,7 +309,19 @@
     "slow.broadcast.bad": { "en": "Broadcast storm: {a} packets per second to everybody", "de": "Broadcast-Sturm: {a} Pakete pro Sekunde an alle" },
     "slow.broadcast.bad.todo": { "en": "Almost always a cable loop: one cable connects two ports of the same switch (or two switches twice). Pull the cables out one by one until it stops.", "de": "Fast immer eine Kabelschleife: Ein Kabel verbindet zwei Ports desselben Switches (oder zwei Switches doppelt). Zieh die Kabel einzeln, bis es aufhört." },
     "slow.broadcast.info-skip": { "en": "Skipped – {a} is missing (install it under Programs)", "de": "Übersprungen – {a} fehlt (unter Programme installieren)" },
-    "slow.done": { "en": "Nothing unusual in this network. Slow anyway? Then it is the internet line, the server or this computer.", "de": "Nichts Auffälliges in diesem Netzwerk. Trotzdem langsam? Dann liegt es an der Internet-Leitung, am Server oder an diesem Computer." }
+    "slow.done": { "en": "Nothing unusual in this network. Slow anyway? Then it is the internet line, the server or this computer.", "de": "Nichts Auffälliges in diesem Netzwerk. Trotzdem langsam? Dann liegt es an der Internet-Leitung, am Server oder an diesem Computer." },
+    "menu.update": { "en": "Check for updates", "de": "Nach Updates suchen" },
+    "menu.autoupdate": { "en": "Look for updates at start", "de": "Beim Start nach Updates suchen" },
+    "update.looking": { "en": "Looking for a newer version…", "de": "Suche nach einer neueren Version…" },
+    "update.btn": { "en": "⬆ Update {v}", "de": "⬆ Update {v}" },
+    "update.none": { "en": "You have the newest version ({v})", "de": "Du hast die neueste Version ({v})" },
+    "update.failed": { "en": "Update failed", "de": "Update fehlgeschlagen" },
+    "update.title": { "en": "Wirewalker {v} is out", "de": "Wirewalker {v} ist da" },
+    "update.body": { "en": "You have {old}. The update needs no password and leaves your favourites, scans and history alone. The window restarts afterwards.", "de": "Du hast {old}. Das Update braucht kein Passwort und lässt Favoriten, Suchergebnisse und Verlauf in Ruhe. Das Fenster startet danach neu." },
+    "update.later": { "en": "Later", "de": "Später" },
+    "update.now": { "en": "Update now", "de": "Jetzt aktualisieren" },
+    "update.installing": { "en": "Installing the update…", "de": "Installiere das Update…" },
+    "update.done": { "en": "Updated – you are now on {v}", "de": "Aktualisiert – du bist jetzt auf {v}" }
   },
   "guides": [
     {

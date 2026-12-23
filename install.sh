@@ -13,7 +13,7 @@ source ./wirewalker || true
 set -eu
 
 if [ "${1:-}" = --uninstall ]; then
-  rm -f "$BIN/wirewalker" "$BIN/wirewalker-gui" "$BIN/wirewalker-printers" "$APPS/wirewalker.desktop" "$DATA/guides.json"
+  rm -f "$BIN/wirewalker" "$BIN/wirewalker-gui" "$BIN/wirewalker-printers" "$BIN/wirewalker-update" "$APPS/wirewalker.desktop" "$DATA/guides.json"
   L "wirewalker removed. Favourites (~/.config/wirewalker), scans and undo history (~/.local/state/wirewalker) were kept." \
     "wirewalker entfernt. Favoriten (~/.config/wirewalker), Suchergebnisse und Rückgängig-Verlauf (~/.local/state/wirewalker) bleiben erhalten."
   echo
@@ -24,6 +24,7 @@ mkdir -p "$BIN" "$APPS" "$DATA"
 install -m 755 wirewalker "$BIN/wirewalker"
 install -m 755 wirewalker-gui "$BIN/wirewalker-gui"
 install -m 755 wirewalker-printers "$BIN/wirewalker-printers"
+install -m 755 wirewalker-update "$BIN/wirewalker-update"
 install -m 644 guides.json "$DATA/guides.json"
 
 # App launcher entry opens the window. Its second action "Terminal menu" opens the text menu:
