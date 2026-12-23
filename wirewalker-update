@@ -107,7 +107,10 @@ def unpack(data, folder):
             inside = name == "wirewalker" or name.startswith("wirewalker/")
             if not inside or ".." in name.split("/") or not (member.isfile() or member.isdir()):
                 raise Problem("UNSAFE", name)
-        tar.extractall(folder)                                        # every member was checked above
+        if hasattr(tarfile, "data_filter"):                           # newer Python: its own safety filter on top
+            tar.extractall(folder, filter="data")
+        else:
+            tar.extractall(folder)                                    # every member was checked above
     return os.path.join(folder, "wirewalker")
 
 
