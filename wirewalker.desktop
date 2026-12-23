@@ -2,14 +2,17 @@
 Type=Application
 Name=Wirewalker
 GenericName=Cable network tool
+GenericName[de]=Werkzeug für Kabelnetzwerke
 Comment=Find devices on a cable, set a fixed IP, check cable and device – with undo.
+Comment[de]=Geräte am Kabel finden, feste IP setzen, Kabel und Gerät prüfen – mit Rückgängig.
 Exec=wirewalker gui
 Terminal=false
 Icon=network-wired
 Categories=Network;Utility;
-Keywords=ip;scan;lan;ethernet;arp;dhcp;plc;knx;lldp;switch;kabel;netzwerk;
+Keywords=ip;scan;lan;ethernet;arp;dhcp;plc;knx;lldp;switch;kabel;netzwerk;drucker;gerät;
 Actions=terminal;
 
 [Desktop Action terminal]
 Name=Terminal menu
+Name[de]=Terminal-Menü
 Exec=wirewalker

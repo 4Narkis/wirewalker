@@ -1,0 +1,2 @@
+# Python leaves these behind when the tests load the programs
+__pycache__/

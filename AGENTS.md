@@ -5,7 +5,7 @@ Read this first, then `README.md`. This file wins over general habits.
 ## What is where
 | File | Job |
 |---|---|
-| `wirewalker` | **The engine** (Bash). Every job lives here. `--plain` = tab-separated data on stdout, messages on stderr, never asks. |
+| `wirewalker` | **The engine** (Bash). Every job lives here. `--plain` = tab-separated data on stdout, messages on stderr, never asks. Its texts stand in it, English + German side by side. |
 | `wirewalker-gui` | The window (Python, GTK4 + libadwaita ≥ 1.5). Only a face: runs `wirewalker --plain …`. Never does network work itself. |
 | `guides.json` | Every text of the window's start screen and guides, English + German, and the guide tiles (id, icon, keywords). Installed to `~/.local/share/wirewalker/`. A new guide = a tile here + a `guide_<id>(run)` function in `wirewalker-gui`. |
 | `wirewalker-printers` | Printer search (Python, standard library only). Called by the engine (`wirewalker printers`). |
@@ -21,7 +21,12 @@ Read this first, then `README.md`. This file wins over general habits.
 - **Ask before scanning a network the user typed** (could be a customer network). Own networks are fine.
 - **No customer data in the repo** (favourites, scans, site names).
 - Texts: short, plain words (the author has dyslexia). Messages start with ✓ or ✗ and say what to do next.
-- Window texts only via `T("key")` with the key in `guides.json`, always English **and** German (the test checks it). The engine's messages are still English only.
+- **Every text in English and German** (the test checks both):
+  - Window: only via `T("key")` – or `N("key", count)` for "1 device / 3 devices" (`key.one`, `key.many`) – with the key in `guides.json`. No fixed text in `wirewalker-gui`.
+  - Engine and installer: both texts side by side – `good "saved" "gespeichert"`, same for `problem`, `tell`, `msg`, `yes`; inside `printf` or `read -p` use `$(L "English" "Deutsch")`. A new command also goes into the German help (`show_help`).
+  - **Data stays English:** the data lines of `--plain` (the window reads them, e.g. `Half`, `Told by`, `wants this IP`) and what undo files store (`action=set …`). They are translated only when shown (`action_text`, `neighbour_label`).
+  - German in a padded table column: no ä ö ü ß (bash pads by bytes, the column would shift).
+- Language rule, the same in window and engine: `WIREWALKER_LANG` → language saved by the window (`~/.config/wirewalker/settings`) → system language → English.
 - A guide never assumes: if there is a choice (which connection, which network), it asks. Every step ends with ✓ / ✗ / ! / i, and a ✗ always comes with "What you can do".
 - Standard library only in Python. No downloads at runtime.
 - New program needed → add it to `TOOLS` in `wirewalker` with the package name per distro; the distro test checks it.
@@ -40,3 +45,5 @@ Read this first, then `README.md`. This file wins over general habits.
 | 17.12.2026 | Add button in the window + copy line; only typed networks are remembered (recent) | Author's answers 17.12. |
 | 17.12.2026 | Wirewalker = a guide: start screen "What do you want to do?" + search + step-by-step guides, tools under "All tools" | "Walks you through it" – usable by any office person, not only experts; Wireshark stays for deep analysis |
 | 17.12.2026 | German + English first, more languages later; start screen opens first | Author's answers 17.12. |
+| 22.12.2026 | Engine texts stand next to each other in the script (`good "English" "Deutsch"`), not in a separate file | The engine must work alone (one file, before anything is installed); both texts in one place can't drift apart. A third language will need a text file – decide then |
+| 22.12.2026 | `--plain` data and undo files stay English, translated only when shown | The window and old undo files must keep working whatever language is set |
